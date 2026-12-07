@@ -161,7 +161,70 @@ try {
   await page.click('#onboard-start');
   await page.waitForSelector('#onboard', { state: 'detached' });
 
-  step('7 no errors');
+  step('7 interview: empty state and start');
+  await page.click('nav [data-tab=interview]');
+  assert((await page.textContent('#tab-interview')).includes('۰ از ۵'), 'empty progress');
+  await page.click('text=مصاحبه بدون مخاطب');
+  await page.waitForSelector('#timer');
+  assert((await page.textContent('#timer')).includes(' از ۲۰:۰۰'), 'timer text ' + (await page.textContent('#timer')));
+  assert((await page.locator('#tab-interview .q').count()) === 18, '18 rows');
+  assert((await page.locator('#tab-interview h1').textContent()).trim() === 'بدون مخاطب', 'walk-in title');
+
+  step('8 question sheet: fields, readback, next, back');
+  await page.click('.q[data-n="3"]');
+  assert((await page.textContent('#sheet h2')).includes('سؤال ۳'), 'sheet title');
+  assert((await page.locator('#sheet [data-f="facts.charge_per_client_toman"]').count()) === 1, 'charge field');
+  assert(await page.evaluate(() => document.activeElement?.dataset.f === 'notes.q3'), 'note focused on open');
+  await page.fill('#sheet [data-f="facts.charge_per_client_toman"]', '۸۰۰۰۰۰');
+  assert((await page.textContent('#sheet .rb')).trim() === '۸۰۰ هزار تومان', 'toman readback');
+  await page.fill('#sheet textarea', 'تست یادداشت');
+  assert(await page.evaluate(() => document.activeElement?.dataset.f === 'notes.q3'), 'typing keeps focus');
+  const entries = await page.evaluate(() => history.length);
+  await page.click('#sheet [data-step="1"]');
+  assert((await page.textContent('#sheet h2')).includes('سؤال ۴'), 'next shows q4');
+  assert((await page.evaluate(() => history.length)) === entries, 'next pushes no history');
+  await page.goBack();
+  assert(await page.evaluate(() => document.getElementById('sheet-host').hidden), 'sheet gone after back');
+  assert((await page.getAttribute('nav [data-tab=interview]', 'aria-current')) === 'page', 'still on interview tab');
+
+  step('9 row state and facts strip');
+  assert(await page.locator('.q[data-n="3"].done').count() === 1, 'row 3 done');
+  assert((await page.textContent('.q[data-n="3"] .note1')).trim() === 'تست یادداشت', 'first note line');
+  assert((await page.textContent('#facts-strip')).includes('ماهی ۸۰۰ هزار'), 'facts strip');
+
+  step('10 key hints');
+  assert(await page.locator('.q[data-n="5"] .hint').isHidden(), 'no hint yet on 5');
+  await page.click('.q[data-n="10"]');
+  await page.fill('#sheet textarea', 'نکته');
+  await page.goBack();
+  assert(await page.locator('.q[data-n="5"] .hint').isVisible(), 'hint on 5');
+  assert(await page.locator('.q[data-n="9"] .hint').isVisible(), 'hint on 9');
+  assert(await page.locator('.q[data-n="14"] .hint').isHidden(), 'no hint on 14');
+
+  step('11 facts form syncs with sheet');
+  await page.click('[data-toggle-facts]');
+  await page.fill('#facts-form [data-f="facts.clients_count"]', '12');
+  assert((await page.textContent('#facts-strip')).includes('۱۲ مشتری'), 'strip clients');
+  await page.click('.q[data-n="1"]');
+  assert((await page.inputValue('#sheet [data-f="facts.clients_count"]')) === '۱۲', 'sheet shows form value in Persian digits');
+  await page.goBack();
+
+  step('12 reload keeps notes');
+  await page.reload();
+  await page.waitForSelector('.q[data-n="3"]');
+  assert((await page.textContent('.q[data-n="3"] .note1')).trim() === 'تست یادداشت', 'note after reload');
+
+  step('13 storage failure');
+  await page.evaluate(() => { Storage.prototype.setItem = () => { throw new Error('quota'); }; });
+  await page.click('.q[data-n="1"]');
+  await page.fill('#sheet textarea', 'بدون ذخیره');
+  assert((await page.textContent('#saveline')).includes('ذخیره نشد. همین حالا پشتیبان بگیر.'), 'save error line');
+  assert((await page.inputValue('#sheet textarea')) === 'بدون ذخیره', 'text kept');
+  await page.goBack();
+  await page.reload();
+  await page.waitForSelector('.q[data-n="3"]');
+
+  step('14 no errors');
   assert(errors.length === 0, errors.join('\n'));
 } catch (e) {
   failed = e;

@@ -1,6 +1,6 @@
 // App shell: state, storage, tabs, sheets, toast, clipboard, first-run card.
-import { parseState, toFa } from './logic.js';
-import { SEED } from './data.js';
+import { parseState, toFa, newInterview, normalizeDigits, tomanText, clockText, isFilled, keyHints, factsLine } from './logic.js';
+import { SEED, QUESTIONS, GROUPS, FIELDS, FACT_KEYS, FOLLOWUPS, BEFORE_START, MAIN_RULE, DONT_DO, PITCH, PAIN_HELP } from './data.js';
 
 export const KEY = 'interview-app-v1';
 export const VERSION = 'v1';
@@ -220,6 +220,202 @@ export async function copyText(text) {
   ta.select();
   return false;
 }
+
+/* ---------- interview tab ---------- */
+
+const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" role="img" aria-label="پر شده"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+let factsOpen = false;
+let timerId = 0;
+let sheetN = 0;
+
+export const currentInterview = () =>
+  (view.editingId && state.interviews.find((i) => i.id === view.editingId)) ||
+  state.interviews.find((i) => i.status === 'active') ||
+  null;
+
+export function startInterview(contactId, channel) {
+  const iv = newInterview({ id: crypto.randomUUID(), contactId, channel, now: new Date() });
+  state.interviews.push(iv);
+  view.editingId = null;
+  save();
+  go('interview');
+  return iv;
+}
+
+export function fieldHtml(key, ctx = 'f') {
+  const f = FIELDS[key];
+  const v = currentInterview()?.facts[key] ?? '';
+  const path = `facts.${key}`;
+  if (f.type === 'choice') {
+    const opts = f.options
+      .map(([code, label]) => `<label><input type="radio" name="${ctx}-${key}" value="${code}" data-f="${path}"${v === code ? ' checked' : ''}>${esc(label)}</label>`)
+      .join('');
+    return `<fieldset class="fs"><legend>${esc(f.label)}</legend><div class="seg">${opts}</div>${key === 'pain_rating' ? `<p class="help">${esc(PAIN_HELP)}</p>` : ''}</fieldset>`;
+  }
+  const attrs = `data-f="${path}" autocomplete="off"`;
+  const ctl =
+    f.type === 'longtext' ? `<textarea ${attrs}>\n${esc(v)}</textarea>`
+      : f.type === 'number' ? `<input ${attrs} inputmode="numeric" dir="ltr" value="${esc(toFa(v))}">`
+        : f.type === 'date' ? `<input ${attrs} type="date" dir="ltr" value="${esc(v)}">`
+          : `<input ${attrs} value="${esc(v)}">`;
+  const rb = f.toman ? `<div class="rb" data-rb="${path}">${esc(tomanText(v))}</div>` : '';
+  return `<div><label class="field">${esc(f.label)}${ctl}</label>${rb}</div>`;
+}
+
+const timerText = (iv) =>
+  `${clockText((iv.endedAt ? Date.parse(iv.endedAt) : Date.now()) - Date.parse(iv.startedAt))} از ۲۰:۰۰`;
+
+function tickTimer() {
+  const el = $('timer');
+  const iv = currentInterview();
+  if (!el || view.tab !== 'interview' || iv?.status !== 'active') {
+    clearInterval(timerId);
+    timerId = 0;
+    return;
+  }
+  el.textContent = timerText(iv);
+}
+
+const tags = (list) => `<ul class="tags">${list.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`;
+
+function rowHtml(q, iv) {
+  const note = (iv.notes[`q${q.n}`] || '').split('\n').find((l) => l.trim()) || '';
+  return `<div class="q${isFilled(iv, q.n) ? ' done' : ''}" data-n="${q.n}">
+    <span class="n"><b>${toFa(q.n)}</b>${CHECK}</span>
+    <div class="qb"><h3><button type="button" class="qbtn" data-open="${q.n}">${esc(q.text)}</button></h3>
+    <div class="note1">${esc(note)}</div>
+    <div class="hint"${keyHints(iv).includes(q.n) ? '' : ' hidden'}>هنوز جواب ندارد</div></div>
+  </div>`;
+}
+
+function renderInterview(root) {
+  const iv = currentInterview();
+  if (!iv) {
+    const done = state.interviews.filter((i) => i.status === 'done').length;
+    root.innerHTML = `<div class="top"><h1>مصاحبه</h1></div>
+      <div class="row"><div class="big">${toFa(done)} از ۵</div>
+      <div class="bar" aria-hidden="true"><i style="width:${Math.min(done, 5) * 20}%"></i></div>
+      <p class="meta">بعد از ۵ مصاحبه: اگر دست‌کم ۳ نفر پیگیری مدارک یا مهلت‌ها را جزو ۳ درد اصلی‌شان بدانند و نمونه‌ی تازه بگویند، ادامه می‌دهم.</p></div>
+      <div class="stack"><button type="button" class="pri" data-pick>انتخاب از مخاطبان</button>
+      <button type="button" data-walkin>مصاحبه بدون مخاطب</button></div>`;
+    syncTimer();
+    root.onclick = (e) => {
+      if (e.target.closest('[data-pick]')) go('contacts');
+      else if (e.target.closest('[data-walkin]')) startInterview(null, 'walkin');
+    };
+    return;
+  }
+  const contact = iv.contactId && state.contacts.find((c) => c.id === iv.contactId);
+  const strip = factsLine(iv);
+  const groups = GROUPS.map((g) => `<h2 class="sec">${toFa(g.id)}. ${esc(g.title)}</h2>${QUESTIONS.filter((q) => q.group === g.id).map((q) => rowHtml(q, iv)).join('')}`).join('');
+  root.innerHTML = `<div class="top"><div><h1>${esc(contact ? contact.title : 'بدون مخاطب')}</h1><div class="meta" id="timer">${timerText(iv)}</div></div>
+    <button type="button" class="dark" data-end>پایان</button></div>
+    <button type="button" class="facts-strip" data-toggle-facts aria-expanded="${factsOpen}" aria-controls="facts-form"><span id="facts-strip"${strip ? '' : ' class="muted"'}>${esc(strip || 'اطلاعات را اینجا بنویس')}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+    <div id="facts-form" class="facts-form"${factsOpen ? '' : ' hidden'}>${FACT_KEYS.map((k) => fieldHtml(k, 'form')).join('')}</div>
+    <details><summary>قبل از شروع</summary>
+      <p>${esc(BEFORE_START)}</p><p>${esc(MAIN_RULE)}</p>${tags(FOLLOWUPS)}
+      <ul class="rules">${DONT_DO.map((d) => `<li>${esc(d)}</li>`).join('')}</ul></details>
+    ${groups}`;
+  syncTimer(iv);
+  root.onclick = (e) => {
+    const open = e.target.closest('[data-open]');
+    if (open) showQuestion(+open.dataset.open);
+    else if (e.target.closest('[data-toggle-facts]')) {
+      factsOpen = !factsOpen;
+      $('facts-form').hidden = !factsOpen;
+      e.target.closest('[data-toggle-facts]').setAttribute('aria-expanded', factsOpen);
+    }
+  };
+}
+renderers.interview = renderInterview;
+
+function syncTimer(iv) {
+  clearInterval(timerId);
+  timerId = iv?.status === 'active' && view.tab === 'interview' ? setInterval(tickTimer, 1000) : 0;
+}
+
+function showQuestion(n) {
+  const iv = currentInterview();
+  const q = QUESTIONS.find((x) => x.n === n);
+  if (!iv || !q) return;
+  sheetN = n;
+  const group = GROUPS.find((g) => g.id === q.group);
+  openSheet(`<h2>سؤال ${toFa(n)}، ${esc(group.title)}</h2>
+    <p class="qtext">${esc(q.text)}</p>
+    ${tags(FOLLOWUPS)}
+    ${n === 16 ? `<div class="pitch"><div class="sec">متن معرفی</div><p>${esc(PITCH)}</p></div>` : ''}
+    ${q.fields.map((k) => fieldHtml(k, 'sheet')).join('')}
+    <label class="field">یادداشت<textarea data-f="notes.q${n}" autocomplete="off">\n${esc(iv.notes[`q${n}`])}</textarea></label>
+    <div class="nav"><button type="button" data-step="-1"${n === 1 ? ' disabled' : ''}>→ قبلی</button>
+    <button type="button" data-close>بستن</button>
+    <button type="button" data-step="1"${n === QUESTIONS.length ? ' disabled' : ''}>بعدی ←</button></div>`);
+  const sheet = $('sheet');
+  sheet.onclick = (e) => {
+    const b = e.target.closest('[data-step]');
+    if (b) showQuestion(sheetN + +b.dataset.step);
+  };
+  const note = sheet.querySelector('textarea[data-f^="notes."]');
+  note.focus({ preventScroll: true });
+  // keep the note clear of the sticky nav
+  const hidden = note.getBoundingClientRect().bottom + 12 - sheet.querySelector('.nav').getBoundingClientRect().top;
+  if (hidden > 0) sheet.scrollTop += hidden;
+}
+
+/* ---------- field binding: one delegated handler ---------- */
+
+// data-f="facts.<key>" or "notes.q<n>" today; Task 6 adds "contact.<key>" here.
+function resolveField(path) {
+  const [scope, key] = path.split('.');
+  const iv = currentInterview();
+  if (iv && (scope === 'facts' || scope === 'notes') && key in iv[scope]) {
+    return { obj: iv[scope], key, touch: () => { iv.updatedAt = new Date().toISOString(); } };
+  }
+  return null;
+}
+
+// Patch only what depends on the changed value; never re-render, so focus and caret stay.
+function patchDependents(path, source, value) {
+  const key = path.split('.')[1];
+  const num = FIELDS[key]?.type === 'number';
+  document.querySelectorAll(`[data-f="${path}"]`).forEach((el) => {
+    if (el === source) return;
+    if (el.type === 'radio') el.checked = el.value === value;
+    else if (el !== document.activeElement) el.value = num ? toFa(value) : value;
+  });
+  document.querySelectorAll(`[data-rb="${path}"]`).forEach((el) => { el.textContent = tomanText(value); });
+  const iv = currentInterview();
+  const strip = $('facts-strip');
+  if (!iv || !strip) return;
+  const line = factsLine(iv);
+  strip.textContent = line || 'اطلاعات را اینجا بنویس';
+  strip.classList.toggle('muted', !line);
+  const hints = keyHints(iv);
+  document.querySelectorAll('#tab-interview .q').forEach((row) => {
+    const n = +row.dataset.n;
+    row.classList.toggle('done', isFilled(iv, n));
+    row.querySelector('.note1').textContent = (iv.notes[`q${n}`] || '').split('\n').find((l) => l.trim()) || '';
+    row.querySelector('.hint').hidden = !hints.includes(n);
+  });
+}
+
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  const path = el.dataset?.f;
+  const t = path && resolveField(path);
+  if (!t || (el.type === 'radio' && !el.checked)) return;
+  const value = FIELDS[t.key]?.type === 'number' ? normalizeDigits(el.value) : el.value;
+  t.obj[t.key] = value;
+  t.touch();
+  save();
+  patchDependents(path, el, value);
+});
+
+// numbers: show the stored Persian digits once typing is done
+document.addEventListener('focusout', (e) => {
+  const el = e.target;
+  const t = el.dataset?.f && resolveField(el.dataset.f);
+  if (t && FIELDS[t.key]?.type === 'number') el.value = toFa(t.obj[t.key]);
+});
 
 /* ---------- first run ---------- */
 
