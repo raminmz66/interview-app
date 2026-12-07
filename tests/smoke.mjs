@@ -238,6 +238,8 @@ try {
   await page.waitForSelector('.q[data-n="3"]');
 
   step('13b resume, finish, abandon, edit past');
+  // the LAST seed contact is used here so the contacts steps keep divar-1 as the first row
+  const lastId = await page.evaluate(async () => (await import('./data.js')).SEED.at(-1).id);
   await page.waitForFunction(() => document.getElementById('toast').textContent.includes('مصاحبه‌ی نیمه‌کاره باز شد'));
   assert(await page.locator('#timer').isVisible(), 'interview tab shown after reload');
   await page.click('[data-end]');
@@ -259,7 +261,7 @@ try {
   await page.evaluate(async () => { const m = await import('./app.js'); await m.beginFor(null); });
   assert(await page.evaluate(() => document.getElementById('sheet-host').hidden), 'same walk-in resumes without prompt');
   // rule 1: active walk-in + another contact -> prompt; finish it, new interview for the seed contact
-  await page.evaluate(() => { import('./app.js').then((m) => { window.__p = m.beginFor('divar-1'); }); });
+  await page.evaluate((id) => { import('./app.js').then((m) => { window.__p = m.beginFor(id); }); }, lastId);
   await page.waitForSelector('#sheet [data-ask=finish]');
   assert((await page.textContent('#sheet h2')).includes('یک مصاحبه هنوز باز است'), 'rule 1 sheet');
   await page.click('#sheet [data-ask=finish]');
@@ -267,13 +269,13 @@ try {
   await page.waitForSelector('#timer');
   const ivs = await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).interviews);
   assert(ivs[2].status === 'done', 'walk-in finished by rule 1');
-  assert(ivs[3].contactId === 'divar-1' && ivs[3].facts.channel === 'divar' && ivs[3].status === 'active', 'seed interview, channel divar');
+  assert(ivs[3].contactId === lastId && ivs[3].facts.channel === 'divar' && ivs[3].status === 'active', 'seed interview, channel divar');
   // finish it, then rule 3: contact with a done interview
   await page.click('[data-end]');
   await page.click('#sheet [data-ask=finish]');
   await page.waitForSelector('#tab-summary:not([hidden]) h1');
-  assert((await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).contacts.find((c) => c.id === 'divar-1').status)) === 'done', 'contact marked done');
-  await page.evaluate(() => { import('./app.js').then((m) => { window.__p = m.beginFor('divar-1'); }); });
+  assert((await page.evaluate((id) => JSON.parse(localStorage['interview-app-v1']).contacts.find((c) => c.id === id).status, lastId)) === 'done', 'contact marked done');
+  await page.evaluate((id) => { import('./app.js').then((m) => { window.__p = m.beginFor(id); }); }, lastId);
   await page.waitForSelector('#sheet [data-ask=continue]');
   assert((await page.textContent('#sheet')).includes('ادامه‌ی قبلی') && (await page.textContent('#sheet')).includes('مصاحبه‌ی تازه'), 'rule 3 sheet');
   await page.click('#sheet [data-ask=continue]');
@@ -295,7 +297,104 @@ try {
   await page.reload();
   await page.waitForSelector('[data-walkin]');
 
-  step('14 no errors');
+  step('15 contacts tab: filters and rows');
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(base).origin });
+  const seed = await page.evaluate(async () => (await import('./data.js')).SEED);
+  const store = () => page.evaluate(() => JSON.parse(localStorage['interview-app-v1']));
+  const rows = page.locator('#tab-contacts .row');
+  const first = rows.first();
+  const closed = () => page.waitForFunction(() => document.getElementById('sheet-host').hidden);
+  await page.click('nav [data-tab=contacts]');
+  assert((await page.textContent('#tab-contacts h1')).trim() === 'مخاطبان', 'contacts h1');
+  const chips = (await page.locator('#tab-contacts .chip').allTextContents()).map((t) => t.trim());
+  assert(chips.join('|') === 'کارها|قرار|انجام‌شده|بیشتر', 'chips: ' + chips);
+  // the last seed contact was finished in step 13b, so it is not a todo
+  const todo = (await store()).contacts.filter((c) => ['new', 'messaged'].includes(c.status)).length;
+  assert(todo >= 29 && (await rows.count()) === todo, 'todo rows ' + (await rows.count()));
+  assert((await first.locator('h3').textContent()).trim() === seed[0].title, 'first row is divar-1');
+  assert((await first.locator('[data-act=copy]').count()) === 1 && (await first.locator('a[target=_blank][rel=noopener][aria-label]').count()) === 1, 'copy action and divar link');
+  assert((await first.locator('select option').count()) === 5, 'status select');
+
+  step('16 copy sheet, mark messaged');
+  await first.locator('[data-act=copy]').click();
+  await page.waitForSelector('#sheet .opener');
+  assert((await page.locator('#sheet .opener').count()) === 4, '4 openers');
+  assert((await page.locator('#sheet button:has-text("کپی برای دوستم")').count()) === 1, 'friend copy button');
+  await page.click('#sheet button:has-text("کپی پیام حسابدار")');
+  assert((await page.evaluate(() => navigator.clipboard.readText())).startsWith('سلام، من رامین هستم'), 'clipboard text');
+  assert((await page.textContent('#toast')).includes('کپی شد'), 'copy toast');
+  await page.click('#sheet [data-mark]');
+  await closed();
+  assert((await first.locator('.st').textContent()).trim() === 'پیام دادم', 'pill messaged');
+  assert((await first.locator('.act').textContent()).trim() === 'قرار گذاشتم', 'action book');
+  assert((await store()).contacts[0].status === 'messaged', 'stored messaged');
+
+  step('17 book, start, finish, view');
+  await first.locator('.act').click();
+  await page.waitForSelector('#sheet input[type=datetime-local]');
+  await page.click('#sheet [data-save]');
+  await closed();
+  const c0 = (await store()).contacts[0];
+  assert(c0.status === 'booked' && c0.bookedAt === null, 'booked without time');
+  await page.click('[data-filter=booked]');
+  assert((await rows.count()) === 1 && (await first.locator('.act').textContent()).trim() === 'شروع مصاحبه', 'booked row with start action');
+  await first.locator('.act').click();
+  await page.waitForSelector('#timer');
+  assert((await page.textContent('#tab-interview h1')).trim() === seed[0].title, 'interview header has contact title');
+  await page.click('[data-end]');
+  await page.click('#sheet [data-ask=finish]');
+  await page.waitForSelector('#tab-summary:not([hidden]) h1');
+  await page.click('nav [data-tab=contacts]');
+  await page.click('[data-filter=done]');
+  const doneRow = rows.filter({ hasText: seed[0].title });
+  assert((await doneRow.locator('.act').textContent()).trim() === 'دیدن مصاحبه', 'done row action');
+  await doneRow.locator('.act').click();
+  await page.waitForSelector('#tab-interview .banner');
+  assert((await page.textContent('#tab-interview .banner')).includes('ویرایش مصاحبه‌ی'), 'opens past interview');
+  await page.click('[data-done]');
+  await page.click('nav [data-tab=contacts]');
+
+  step('18 add, autosave, delete');
+  await page.click('[data-add]');
+  await page.waitForSelector('#sheet [data-f="contact.title"]');
+  assert((await page.inputValue('#sheet [data-f="contact.title"]')) === '', 'empty edit sheet');
+  assert((await page.locator('#sheet [data-del]:visible').count()) === 0, 'no delete before first input');
+  await page.click('#sheet [data-close]');
+  await closed();
+  const n0 = (await store()).contacts.length;
+  assert(n0 === seed.length, 'untouched sheet leaves no blank row');
+  await page.click('[data-add]');
+  await page.fill('#sheet [data-f="contact.title"]', 'تست دستی');
+  await page.selectOption('#sheet [data-f="contact.priority"]', 'B');
+  await page.fill('#sheet [data-f="contact.bookedAt"]', '2026-12-10T10:30');
+  assert((await page.locator('#sheet [data-del]:visible').count()) === 1, 'delete button on manual contact');
+  await page.click('#sheet [data-close]');
+  await closed();
+  const m = (await store()).contacts[0];
+  const iso = await page.evaluate(() => new Date('2026-12-10T10:30').toISOString());
+  assert(m.title === 'تست دستی' && m.source === 'manual' && m.priority === 'B' && m.bookedAt === iso && m.id.startsWith('m-'), 'manual contact stored');
+  assert((await store()).contacts.length === seed.length + 1, 'one manual contact');
+  await page.click('[data-filter=todo]');
+  assert((await first.locator('h3').textContent()).trim() === 'تست دستی', 'manual row on top');
+  await rows.nth(1).locator('[data-edit]').click();
+  await page.waitForSelector('#sheet [data-f="contact.title"]');
+  assert((await page.locator('#sheet [data-del]').count()) === 0, 'seed row has no delete');
+  await page.click('#sheet [data-close]');
+  await closed();
+  await first.locator('[data-edit]').click();
+  await page.click('#sheet [data-del]');
+  await page.click('#sheet [data-ask=delete]');
+  await closed();
+  assert((await store()).contacts.length === seed.length, 'manual contact deleted');
+  assert((await first.locator('h3').textContent()).trim() === seed[1].title, 'row gone');
+
+  step('19 empty filter');
+  await page.click('[data-filter=booked]');
+  assert((await rows.count()) === 0 && (await page.locator('#tab-contacts [data-all]').textContent()).trim() === 'نمایش همه', 'empty line and show all');
+  await page.click('#tab-contacts [data-all]');
+  assert((await page.getAttribute('[data-filter=more]', 'aria-pressed')) === 'true' && (await rows.count()) === seed.length, 'show all switches to بیشتر');
+
+  step('20 no errors');
   assert(errors.length === 0, errors.join('\n'));
 } catch (e) {
   failed = e;

@@ -1,12 +1,13 @@
 // App shell: state, storage, tabs, sheets, toast, clipboard, first-run card.
-import { parseState, toFa, emptyKeys, newInterview, normalizeDigits, tomanText, clockText, faDate, isFilled, keyHints, factsLine } from './logic.js';
-import { SEED, QUESTIONS, GROUPS, FIELDS, FACT_KEYS, FOLLOWUPS, BEFORE_START, MAIN_RULE, DONT_DO, PITCH, PAIN_HELP } from './data.js';
+import { parseState, toFa, emptyKeys, newInterview, normalizeDigits, tomanText, clockText, faDate, localDate, isFilled, keyHints, factsLine } from './logic.js';
+import { SEED, QUESTIONS, GROUPS, FIELDS, FACT_KEYS, FOLLOWUPS, BEFORE_START, MAIN_RULE, DONT_DO, PITCH, PAIN_HELP, OPENERS, STATUS_LABELS } from './data.js';
 
 export const KEY = 'interview-app-v1';
 export const VERSION = 'v1';
 
 export let state;
-export const view = { tab: 'interview', editingId: null };
+// filter: contacts chip; contact: the contact open in the edit sheet (a draft until its first input)
+export const view = { tab: 'interview', editingId: null, filter: 'todo', contact: null };
 let saveError = false;
 let lastSavedAt = null;
 // Task 9 sets this when the service worker is ready; renderers read it.
@@ -280,6 +281,10 @@ export async function deleteInterview(id) {
   return true;
 }
 
+const latestDoneFor = (contactId) => state.interviews
+  .filter((i) => i.status === 'done' && i.contactId === contactId)
+  .reduce((a, b) => (!a || b.startedAt > a.startedAt ? b : a), null);
+
 export function openPast(id) {
   view.editingId = id;
   go('interview');
@@ -302,9 +307,7 @@ export async function beginFor(contactId = null) {
   }
   const contact = contactId && state.contacts.find((c) => c.id === contactId);
   if (contactId && !contact) { toast('این مخاطب پیدا نشد', { error: true }); return; }
-  const latestDone = contact && state.interviews
-    .filter((i) => i.status === 'done' && i.contactId === contactId)
-    .reduce((a, b) => (!a || b.startedAt > a.startedAt ? b : a), null);
+  const latestDone = contact && latestDoneFor(contactId);
   if (latestDone) {
     const pick = await ask('این مخاطب مصاحبه‌ی انجام‌شده دارد', 'ادامه‌ی قبلی یا مصاحبه‌ی تازه؟', [
       { id: 'continue', label: 'ادامه‌ی قبلی', kind: 'pri' },
@@ -445,15 +448,174 @@ function showQuestion(n) {
   if (hidden > 0) sheet.scrollTop += hidden;
 }
 
+/* ---------- contacts tab ---------- */
+
+const FILTERS = [['todo', 'کارها'], ['booked', 'قرار'], ['done', 'انجام‌شده'], ['more', 'بیشتر']];
+const FILTER_STATUS = { todo: ['new', 'messaged'], booked: ['booked'], done: ['done'] };
+const EMPTY_LINE = { todo: 'کاری نمانده.', booked: 'هنوز قراری نیست.', done: 'هنوز مصاحبه‌ای انجام نشده.', more: 'مخاطبی نیست.' };
+const ST_CLASS = { messaged: ' m', booked: ' b', done: ' d', declined: ' x' };
+const CONTACT_KEYS = ['title', 'area', 'priority', 'link', 'status', 'bookedAt', 'note'];
+const PRIORITIES = ['A', 'B', 'S', 'C', 'X'];
+const LINK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>';
+
+const refreshContacts = () => { if (view.tab === 'contacts') render(); };
+const contactById = (id) => state.contacts.find((c) => c.id === id);
+const hhmm = (d) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+// stored ISO <-> datetime-local value (local clock)
+const toLocalInput = (iso) => { const d = iso && new Date(iso); return d && !isNaN(d) ? `${localDate(d)}T${hhmm(d)}` : ''; };
+const fromLocalInput = (v) => { const d = v && new Date(v); return d && !isNaN(d) ? d.toISOString() : null; };
+const bookedText = (iso) => {
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  return `${new Intl.DateTimeFormat('fa-IR-u-ca-persian', { month: 'long', day: 'numeric' }).format(d)}، ${toFa(hhmm(d))}`;
+};
+
+function setStatus(c, status) {
+  c.status = status;
+  c.updatedAt = nowIso();
+  save();
+}
+
+function contactRow(c) {
+  const title = c.title || 'بدون عنوان';
+  const act = {
+    new: ['copy', 'کپی پیام'],
+    messaged: ['book', 'قرار گذاشتم'],
+    booked: ['start', 'شروع مصاحبه'],
+    done: latestDoneFor(c.id) ? ['view', 'دیدن مصاحبه'] : null,
+  }[c.status];
+  const link = /^https?:\/\//i.test(c.link || '')
+    ? `<a class="ico" href="${esc(c.link)}" target="_blank" rel="noopener" aria-label="باز کردن آگهی دیوار، ${esc(title)}">${LINK_ICON}</a>` : '';
+  const opts = Object.entries(STATUS_LABELS)
+    .map(([code, label]) => `<option value="${code}"${c.status === code ? ' selected' : ''}>${esc(label)}</option>`).join('');
+  const pill = STATUS_LABELS[c.status] + (c.status === 'booked' && c.bookedAt ? `، ${bookedText(c.bookedAt)}` : '');
+  return `<div class="row crow">
+    <div class="cacts">${act ? `<button type="button" class="act${act[0] === 'start' ? ' pri' : ''}" data-act="${act[0]}" data-id="${esc(c.id)}">${act[1]}</button>` : ''}${link}
+    <select aria-label="وضعیت، ${esc(title)}" data-status="${esc(c.id)}">${opts}</select></div>
+    <h3><button type="button" class="qbtn" data-edit="${esc(c.id)}">${esc(title)}</button></h3>
+    <div class="meta"><span class="pb ${esc(c.priority)}" role="img" aria-label="اولویت ${esc(c.priority)}">${esc(c.priority)}</span>${c.area ? `<span>${esc(c.area)}</span>` : ''}<span class="st${ST_CLASS[c.status] || ''}">${esc(pill)}</span></div>
+  </div>`;
+}
+
+function renderContacts(root) {
+  const allowed = FILTER_STATUS[view.filter];
+  const list = state.contacts.filter((c) => !allowed || allowed.includes(c.status));
+  const chips = FILTERS.map(([k, label]) => `<button type="button" class="chip${k === view.filter ? ' on' : ''}" data-filter="${k}" aria-pressed="${k === view.filter}">${label}</button>`).join('');
+  root.innerHTML = `<div class="top"><h1>مخاطبان</h1><button type="button" class="pri" data-add>+ افزودن مخاطب</button></div>
+    <div class="chips" role="group" aria-label="فیلتر مخاطبان">${chips}</div>
+    ${list.length ? list.map(contactRow).join('') : `<p class="empty">${EMPTY_LINE[view.filter]}</p>${view.filter === 'more' ? '' : '<button type="button" data-all>نمایش همه</button>'}`}`;
+  root.onclick = async (e) => {
+    const chip = e.target.closest('[data-filter]');
+    if (chip || e.target.closest('[data-all]')) {
+      view.filter = chip ? chip.dataset.filter : 'more';
+      render();
+      root.querySelector(`[data-filter="${view.filter}"]`).focus({ preventScroll: true });
+      return;
+    }
+    if (e.target.closest('[data-add]')) { openContactSheet(newManualContact()); return; }
+    const edit = e.target.closest('[data-edit]');
+    if (edit) { openContactSheet(contactById(edit.dataset.edit)); return; }
+    const b = e.target.closest('[data-act]');
+    const c = b && contactById(b.dataset.id);
+    if (!c) return;
+    if (b.dataset.act === 'copy') openCopySheet(c);
+    else if (b.dataset.act === 'book') openBookSheet(c);
+    else if (b.dataset.act === 'view') openPast(latestDoneFor(c.id).id);
+    else { await beginFor(c.id); refreshContacts(); }
+  };
+  root.onchange = (e) => {
+    const sel = e.target.closest('[data-status]');
+    const c = sel && contactById(sel.dataset.status);
+    if (!c) return;
+    setStatus(c, sel.value);
+    render();
+  };
+}
+renderers.contacts = renderContacts;
+
+const newManualContact = () => ({
+  id: `m-${crypto.randomUUID()}`, title: '', area: '', priority: 'A', link: '', status: 'new', bookedAt: null, note: '', source: 'manual', updatedAt: nowIso(),
+});
+
+function openCopySheet(c) {
+  const blocks = OPENERS.map((o, i) => `<div class="opener"><h3>${esc(o.title)}</h3>
+    <p class="pv">${esc(o.copies.at(-1).text)}</p>
+    <div class="cp">${o.copies.map((k, j) => `<button type="button" data-copy="${i}.${j}"${o.copies.length === 1 ? ` aria-label="${esc(k.label)}، ${esc(o.title)}"` : ''}>${esc(k.label)}</button>`).join('')}</div></div>`).join('');
+  openSheet(`<h2>انتخاب پیام</h2>${blocks}
+    <div class="actions">${c.status === 'new' ? '<button type="button" class="pri" data-mark>علامت بزن: پیام دادم</button>' : ''}<button type="button" data-close>بستن</button></div>`, { onClose: refreshContacts });
+  $('sheet').onclick = async (e) => {
+    const b = e.target.closest('[data-copy]');
+    if (b) {
+      const [i, j] = b.dataset.copy.split('.');
+      if (await copyText(OPENERS[i].copies[j].text)) toast('کپی شد');
+    } else if (e.target.closest('[data-mark]')) {
+      setStatus(c, 'messaged');
+      closeSheet();
+    }
+  };
+}
+
+function openBookSheet(c) {
+  openSheet(`<h2>زمان قرار، اختیاری</h2>
+    <label class="field">روز و ساعت<input type="datetime-local" dir="ltr" id="book-at" value="${esc(toLocalInput(c.bookedAt))}"></label>
+    <div class="actions"><button type="button" class="pri" data-save>ذخیره</button><button type="button" data-close>لغو</button></div>`, { onClose: refreshContacts });
+  $('sheet').onclick = (e) => {
+    if (!e.target.closest('[data-save]')) return;
+    c.bookedAt = fromLocalInput($('book-at').value);
+    setStatus(c, 'booked');
+    closeSheet();
+  };
+}
+
+// c is a draft (not in state.contacts) until its first input; see resolveField.
+function openContactSheet(c) {
+  view.contact = c;
+  const inState = state.contacts.includes(c);
+  const prio = PRIORITIES.map((p) => `<option${c.priority === p ? ' selected' : ''}>${p}</option>`).join('');
+  const stat = Object.entries(STATUS_LABELS).map(([k, l]) => `<option value="${k}"${c.status === k ? ' selected' : ''}>${esc(l)}</option>`).join('');
+  openSheet(`<h2>${inState ? 'ویرایش مخاطب' : 'مخاطب تازه'}</h2>
+    <label class="field">عنوان<input data-f="contact.title" value="${esc(c.title)}" autocomplete="off"></label>
+    <label class="field">محله<input data-f="contact.area" value="${esc(c.area)}" autocomplete="off"></label>
+    <label class="field">اولویت<select data-f="contact.priority">${prio}</select></label>
+    <label class="field">لینک آگهی<input data-f="contact.link" type="url" dir="ltr" inputmode="url" value="${esc(c.link)}" autocomplete="off"></label>
+    <label class="field">وضعیت<select data-f="contact.status">${stat}</select></label>
+    <label class="field">زمان قرار<input data-f="contact.bookedAt" type="datetime-local" dir="ltr" value="${esc(toLocalInput(c.bookedAt))}"></label>
+    <label class="field">یادداشت<textarea data-f="contact.note" autocomplete="off">\n${esc(c.note)}</textarea></label>
+    <div class="actions">${c.source === 'manual' ? `<button type="button" class="danger" id="c-del" data-del${inState ? '' : ' hidden'}>حذف مخاطب</button>` : ''}<button type="button" data-close>بستن</button></div>`,
+  { onClose: () => { view.contact = null; refreshContacts(); } });
+  $('sheet').onclick = async (e) => {
+    if (!e.target.closest('[data-del]')) return;
+    const pick = await ask('حذف مخاطب؟', 'برای همیشه پاک می‌شود. مصاحبه‌هایش می‌ماند.', [{ id: 'delete', label: 'حذف', kind: 'danger' }]);
+    if (pick !== 'delete') { openContactSheet(c); return; }
+    state.contacts = state.contacts.filter((x) => x !== c);
+    save();
+    refreshContacts();
+  };
+}
+
 /* ---------- field binding: one delegated handler ---------- */
 
-// data-f="facts.<key>" or "notes.q<n>" today; Task 6 adds "contact.<key>" here.
+// data-f="facts.<key>", "notes.q<n>" or "contact.<key>". Returns { obj, key, touch, num, parse? }.
 function resolveField(path) {
   const [scope, key] = path.split('.');
+  if (scope === 'contact') {
+    const c = view.contact;
+    if (!c || !CONTACT_KEYS.includes(key)) return null;
+    return {
+      obj: c, key, num: false, parse: key === 'bookedAt' ? fromLocalInput : null,
+      touch: () => {
+        c.updatedAt = nowIso();
+        if (!state.contacts.includes(c)) { // first input of a new contact: create it now, not on open
+          state.contacts.unshift(c);
+          $('c-del')?.removeAttribute('hidden');
+        }
+      },
+    };
+  }
   const iv = currentInterview();
   const known = scope === 'facts' ? FACT_KEYS.includes(key) : scope === 'notes' && /^q([1-9]|1[0-8])$/.test(key);
   if (iv && known) {
-    return { obj: iv[scope], key, touch: () => { iv.updatedAt = new Date().toISOString(); } };
+    return { obj: iv[scope], key, num: FIELDS[key]?.type === 'number', touch: () => { iv.updatedAt = nowIso(); } };
   }
   return null;
 }
@@ -489,11 +651,11 @@ const onField = (e) => {
   const path = el.dataset?.f;
   const t = path && resolveField(path);
   if (!t || (el.type === 'radio' && !el.checked)) return;
-  const value = FIELDS[t.key]?.type === 'number' ? normalizeDigits(el.value) : el.value;
+  const value = t.parse ? t.parse(el.value) : t.num ? normalizeDigits(el.value) : el.value;
   t.obj[t.key] = value;
   t.touch();
   save();
-  patchDependents(path, el, value);
+  if (!path.startsWith('contact.')) patchDependents(path, el, value); // the list re-renders when the sheet closes
 };
 // input covers typing; change covers browsers that fire only change for radios or date pickers
 document.addEventListener('input', onField);
@@ -503,7 +665,7 @@ document.addEventListener('change', onField);
 document.addEventListener('focusout', (e) => {
   const el = e.target;
   const t = el.dataset?.f && resolveField(el.dataset.f);
-  if (t && FIELDS[t.key]?.type === 'number') el.value = toFa(t.obj[t.key]);
+  if (t?.num) el.value = toFa(t.obj[t.key]);
 });
 
 /* ---------- first run ---------- */
