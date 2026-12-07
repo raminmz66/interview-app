@@ -552,7 +552,18 @@ try {
   assert(JSON.parse(bkText).v === 1, 'backup json v1');
   await page.waitForFunction(() => JSON.parse(localStorage['interview-app-v1']).meta.lastBackupAt);
   await page.waitForFunction(() => document.getElementById('backup-stamp').textContent.includes('امروز'));
-  assert(!(await sum.locator('#backup-stamp').getAttribute('class')).includes('stamp'), 'stamp not red restored backup');
+  assert(!(await sum.locator('#backup-stamp').getAttribute('class')).includes('stamp'), 'stamp not red after backup');
+  // share sheet cancelled: no stamp, no download fallback
+  const stampBefore = (await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).meta.lastBackupAt));
+  await page.evaluate(() => {
+    navigator.canShare = () => true;
+    navigator.share = () => Promise.reject(new DOMException('', 'AbortError'));
+  });
+  const fellBack = page.waitForEvent('download', { timeout: 1500 }).then(() => true, () => false);
+  await sum.locator('[data-backup]').click();
+  assert(!(await fellBack), 'share cancel starts no download');
+  assert((await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).meta.lastBackupAt)) === stampBefore, 'share cancel leaves lastBackupAt');
+  await page.evaluate(() => { delete navigator.canShare; delete navigator.share; });
   // bad file
   const rawBefore = await lsRaw();
   await page.setInputFiles('#restore-file', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"v":2}') });
@@ -578,6 +589,18 @@ try {
   assert((await page.evaluate(async () => (await import('./app.js')).state.contacts.some((c) => c.id === 'm-x'))), 'failed copy keeps current state');
   assert(JSON.parse(await lsRaw()).contacts.some((c) => c.id === 'm-x'), 'failed copy keeps stored state');
   await page.evaluate(() => { Storage.prototype.setItem = window.__setItem; });
+  // restore refuses to claim success when the new state cannot be saved
+  await page.evaluate(() => {
+    Storage.prototype.setItem = function (k, v) { if (k === 'interview-app-v1') throw new Error('quota'); return window.__setItem.call(this, k, v); };
+  });
+  await page.setInputFiles('#restore-file', good);
+  await page.waitForSelector('#sheet [data-ask=go]');
+  await page.click('#sheet [data-ask=go]');
+  await page.waitForFunction(() => document.getElementById('toast').textContent.includes('بازیابی ذخیره نشد'));
+  assert((await toastText()) !== 'بازیابی شد', 'no success toast when save fails');
+  assert((await page.evaluate(async () => (await import('./app.js')).state.contacts.some((c) => c.id === 'm-x'))), 'save failure rolls memory back');
+  assert(JSON.parse(await lsRaw()).contacts.some((c) => c.id === 'm-x'), 'save failure keeps stored state');
+  await page.evaluate(() => { Storage.prototype.setItem = window.__setItem; });
   // good restore
   await page.setInputFiles('#restore-file', good);
   await page.waitForSelector('#sheet [data-ask=go]');
@@ -589,6 +612,7 @@ try {
   const restored = JSON.parse(await lsRaw());
   assert(!restored.contacts.some((c) => c.id === 'm-x') && restored.contacts.length === seed.length, 'manual contact gone');
   assert(restored.meta.persisted === true, 'persisted kept from this phone');
+  assert(restored.meta.lastBackupAt, 'newer lastBackupAt kept after restore');
   assert(JSON.parse(await page.evaluate(() => localStorage['interview-app-v1-before-restore'])).contacts.some((c) => c.id === 'm-x'), 'before-restore copy holds the old state');
   // finishing shows the backup prompt
   await page.evaluate(async () => { (await import('./app.js')).startInterview(null, 'walkin'); });
@@ -606,5 +630,5 @@ try {
   await browser.close();
   server?.close();
 }
-if (failed) { console.error(process.env.STACK ? failed.stack : failed.message); console.error(errors.join('\n')); process.exit(1); }
+if (failed) { console.error(failed.message); console.error(errors.join('\n')); process.exit(1); }
 console.log('smoke ok');

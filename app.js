@@ -583,7 +583,7 @@ function renderSummary(root) {
   root.innerHTML = `<div class="top"><h1>خلاصه</h1></div>
     ${card5}${card10}${warn}${stamp}
     <div id="summary-actions">
-      <p class="help">${toFa(t.done)} ردیف</p>
+      <p class="meta">${toFa(t.done)} ردیف</p>
       <button type="button" class="pri wide" data-csv>خروجی CSV برای بله یا تلگرام</button>
       <button type="button" data-csv-copy>کپی متن CSV</button>
       <button type="button" data-backup>پشتیبان JSON</button>
@@ -681,10 +681,20 @@ export async function restoreJson(file) {
     toast('بازیابی انجام نشد: نسخه‌ی فعلی ذخیره نشد', { error: true });
     return;
   }
-  result.state.meta.persisted = state.meta.persisted; // describes this phone, not the backup
-  state = result.state;
+  const prev = state;
+  const next = result.state;
+  next.meta.persisted = prev.meta.persisted; // describes this phone, not the backup
+  // the restored data is as safe as the newer of the two backups, so the stamp is not falsely red
+  const [a, b] = [prev.meta.lastBackupAt, next.meta.lastBackupAt];
+  next.meta.lastBackupAt = a && (!b || a > b) ? a : b;
+  state = next;
   view.editingId = null;
-  save();
+  if (!save()) {
+    state = prev;
+    toast('بازیابی ذخیره نشد', { error: true });
+    render();
+    return;
+  }
   render();
   toast('بازیابی شد');
 }
