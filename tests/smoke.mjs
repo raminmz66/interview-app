@@ -258,9 +258,30 @@ try {
   await page.waitForSelector('#timer');
   await page.evaluate(async () => { const m = await import('./app.js'); await m.beginFor(null); });
   assert(await page.evaluate(() => document.getElementById('sheet-host').hidden), 'same walk-in resumes without prompt');
+  // rule 1: active walk-in + another contact -> prompt; finish it, new interview for the seed contact
+  await page.evaluate(() => { import('./app.js').then((m) => { window.__p = m.beginFor('divar-1'); }); });
+  await page.waitForSelector('#sheet [data-ask=finish]');
+  assert((await page.textContent('#sheet h2')).includes('یک مصاحبه هنوز باز است'), 'rule 1 sheet');
+  await page.click('#sheet [data-ask=finish]');
+  await page.click('#sheet [data-ask=finish]'); // its own confirm
+  await page.waitForSelector('#timer');
+  const ivs = await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).interviews);
+  assert(ivs[2].status === 'done', 'walk-in finished by rule 1');
+  assert(ivs[3].contactId === 'divar-1' && ivs[3].facts.channel === 'divar' && ivs[3].status === 'active', 'seed interview, channel divar');
+  // finish it, then rule 3: contact with a done interview
   await page.click('[data-end]');
   await page.click('#sheet [data-ask=finish]');
   await page.waitForSelector('#tab-summary:not([hidden]) h1');
+  assert((await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).contacts.find((c) => c.id === 'divar-1').status)) === 'done', 'contact marked done');
+  await page.evaluate(() => { import('./app.js').then((m) => { window.__p = m.beginFor('divar-1'); }); });
+  await page.waitForSelector('#sheet [data-ask=continue]');
+  assert((await page.textContent('#sheet')).includes('ادامه‌ی قبلی') && (await page.textContent('#sheet')).includes('مصاحبه‌ی تازه'), 'rule 3 sheet');
+  await page.click('#sheet [data-ask=continue]');
+  await page.waitForSelector('#tab-interview .banner');
+  await page.click('[data-done]');
+  await page.evaluate(() => { import('./app.js').then((m) => { window.__p = m.beginFor('nope'); }); });
+  await page.waitForFunction(() => document.getElementById('toast').textContent.includes('پیدا نشد'));
+  assert((await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).interviews.length)) === 4, 'missing contact starts nothing');
   const doneId = await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).interviews[0].id);
   await page.evaluate(async (id) => { (await import('./app.js')).openPast(id); }, doneId);
   assert((await page.textContent('#tab-interview .banner')).includes('ویرایش مصاحبه‌ی'), 'edit banner');

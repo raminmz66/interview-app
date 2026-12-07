@@ -243,6 +243,7 @@ export function startInterview(contactId, channel) {
 }
 
 const nowIso = () => new Date().toISOString();
+const toSummary = () => { view.editingId = null; go('summary'); };
 
 export async function finishInterview(iv, { skipNav = false } = {}) {
   const empty = emptyKeys(iv);
@@ -255,7 +256,7 @@ export async function finishInterview(iv, { skipNav = false } = {}) {
   const contact = iv.contactId && state.contacts.find((c) => c.id === iv.contactId);
   if (contact) { contact.status = 'done'; contact.updatedAt = now; }
   save();
-  if (!skipNav) { view.editingId = null; go('summary'); }
+  if (!skipNav) toSummary();
   return true;
 }
 
@@ -285,7 +286,7 @@ export function openPast(id) {
 }
 
 // The one entry point for starting or resuming an interview.
-export async function beginFor(contactId) {
+export async function beginFor(contactId = null) {
   const active = state.interviews.find((i) => i.status === 'active');
   if (active && active.contactId !== contactId) {
     const pick = await ask('یک مصاحبه هنوز باز است', 'اول آن را تمام کن یا رها کن.', [
@@ -300,6 +301,7 @@ export async function beginFor(contactId) {
     return;
   }
   const contact = contactId && state.contacts.find((c) => c.id === contactId);
+  if (contactId && !contact) { toast('این مخاطب پیدا نشد', { error: true }); return; }
   const latestDone = contact && state.interviews
     .filter((i) => i.status === 'done' && i.contactId === contactId)
     .reduce((a, b) => (!a || b.startedAt > a.startedAt ? b : a), null);
@@ -401,7 +403,7 @@ function renderInterview(root) {
     if (open) showQuestion(+open.dataset.open);
     else if (e.target.closest('[data-end]')) finishInterview(iv);
     else if (e.target.closest('[data-abandon]')) abandonInterview(iv).then((ok) => ok && go('interview'));
-    else if (e.target.closest('[data-done]')) { view.editingId = null; go('summary'); }
+    else if (e.target.closest('[data-done]')) toSummary();
     else if (e.target.closest('[data-toggle-facts]')) {
       factsOpen = !factsOpen;
       $('facts-form').hidden = !factsOpen;
