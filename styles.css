@@ -165,6 +165,9 @@ details p{margin:0 0 10px;font-size:15px}
 .verdict.no{color:var(--red)}
 .row .big+.help,.row .tally+.verdict+.help{margin-top:8px}
 p.bk{margin:12px 0}
+#summary-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+#summary-actions .help{grid-column:1/-1;margin:0}
+#summary-actions .wide{grid-column:1/-1}
 .ivrow{display:flex;align-items:center;gap:8px}
 .ivrow .ivb{flex:1;min-width:0}
 .off{background:transparent;border-style:dashed;color:var(--ink2)}

@@ -1,5 +1,5 @@
 // App shell: state, storage, tabs, sheets, toast, clipboard, first-run card.
-import { parseState, tally, daysAgoText, toFa, emptyKeys, newInterview, normalizeDigits, tomanText, clockText, faDate, localDate, isFilled, keyHints, factsLine } from './logic.js';
+import { parseState, tally, daysAgoText, toFa, emptyKeys, newInterview, normalizeDigits, tomanText, clockText, faDate, localDate, isFilled, keyHints, factsLine, buildCsv, csvName, validateBackup } from './logic.js';
 import { SEED, QUESTIONS, GROUPS, FIELDS, FACT_KEYS, FOLLOWUPS, BEFORE_START, MAIN_RULE, DONT_DO, PITCH, PAIN_HELP, OPENERS, STATUS_LABELS, RULE_AFTER_5, RULE_AFTER_10 } from './data.js';
 
 export const KEY = 'interview-app-v1';
@@ -256,8 +256,15 @@ export async function finishInterview(iv, { skipNav = false } = {}) {
   const contact = iv.contactId && state.contacts.find((c) => c.id === iv.contactId);
   if (contact) { contact.status = 'done'; contact.updatedAt = now; }
   save();
-  if (!skipNav) toSummary();
+  if (!skipNav) {
+    toSummary();
+    offerBackup(); // not awaited: finishing must not wait for the answer
+  }
   return true;
+}
+
+async function offerBackup() {
+  if ((await ask('پشتیبان بگیرم؟', 'یادداشت‌ها فقط روی همین گوشی است.', [{ id: 'backup', label: 'پشتیبان JSON', kind: 'pri' }])) === 'backup') await backupJson();
 }
 
 export async function abandonInterview(iv) {
@@ -575,7 +582,14 @@ function renderSummary(root) {
   const list = [...state.interviews].sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0));
   root.innerHTML = `<div class="top"><h1>خلاصه</h1></div>
     ${card5}${card10}${warn}${stamp}
-    <div id="summary-actions"></div>
+    <div id="summary-actions">
+      <p class="help">${toFa(t.done)} ردیف</p>
+      <button type="button" class="pri wide" data-csv>خروجی CSV برای بله یا تلگرام</button>
+      <button type="button" data-csv-copy>کپی متن CSV</button>
+      <button type="button" data-backup>پشتیبان JSON</button>
+      <button type="button" class="wide" data-restore>بازیابی از پشتیبان</button>
+      <input type="file" id="restore-file" accept=".json,application/json" hidden>
+    </div>
     <h2 class="sec" tabindex="-1">مصاحبه‌ها</h2>
     ${list.map(ivRow).join('')}
     <footer class="foot">
@@ -591,9 +605,89 @@ function renderSummary(root) {
     const del = e.target.closest('[data-del]');
     if (del) { if (await deleteInterview(del.dataset.del)) { render(); root.querySelector('h2').focus({ preventScroll: true }); } return; }
     if (e.target.closest('[data-guide]')) showOnboarding();
+    else if (e.target.closest('[data-csv]')) exportCsv();
+    else if (e.target.closest('[data-csv-copy]')) copyCsv();
+    else if (e.target.closest('[data-backup]')) backupJson();
+    else if (e.target.closest('[data-restore]')) $('restore-file').click();
+  };
+  root.onchange = (e) => {
+    if (e.target.id !== 'restore-file') return;
+    const file = e.target.files[0];
+    e.target.value = ''; // the same file can be picked again
+    if (file) restoreJson(file);
   };
 }
 renderers.summary = renderSummary;
+
+/* ---------- export, backup, restore ---------- */
+
+export async function sendFile(name, text, type) {
+  const file = new File([text], name, { type });
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return true;
+    } catch (e) {
+      if (e.name === 'AbortError') return false;
+      // any other error: fall through to a download
+    }
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return true;
+}
+
+export async function exportCsv() {
+  if (!state.interviews.some((i) => i.status === 'done')) { toast('هنوز مصاحبه‌ی تمام‌شده‌ای نیست'); return; }
+  if (await sendFile(csvName(new Date()), buildCsv(state), 'text/csv')) {
+    state.meta.lastCsvAt = nowIso();
+    save();
+  }
+}
+
+export async function copyCsv() {
+  if (!state.interviews.some((i) => i.status === 'done')) { toast('هنوز مصاحبه‌ی تمام‌شده‌ای نیست'); return; }
+  if (await copyText(buildCsv(state).slice(1))) toast('کپی شد');
+}
+
+export async function backupJson() {
+  if (await sendFile(`interview-backup-${localDate(new Date())}.json`, JSON.stringify(state), 'application/json')) {
+    state.meta.lastBackupAt = nowIso();
+    save();
+    if (view.tab === 'summary') render();
+  }
+}
+
+export async function restoreJson(file) {
+  let result;
+  try {
+    result = validateBackup(await file.text());
+  } catch {
+    result = { ok: false };
+  }
+  if (!result.ok) { toast('این فایل پشتیبان این برنامه نیست', { error: true }); return; }
+  const { contacts, interviews } = result.counts;
+  const pick = await ask('بازیابی از پشتیبان', `${toFa(contacts)} مخاطب، ${toFa(interviews)} مصاحبه. همه‌ی داده‌های فعلی جایگزین می‌شود.`, [{ id: 'go', label: 'جایگزین کن', kind: 'danger' }]);
+  if (pick !== 'go') return;
+  try {
+    localStorage.setItem('interview-app-v1-before-restore', JSON.stringify(state));
+  } catch {
+    toast('بازیابی انجام نشد: نسخه‌ی فعلی ذخیره نشد', { error: true });
+    return;
+  }
+  result.state.meta.persisted = state.meta.persisted; // describes this phone, not the backup
+  state = result.state;
+  view.editingId = null;
+  save();
+  render();
+  toast('بازیابی شد');
+}
 
 const newManualContact = () => ({
   id: `m-${crypto.randomUUID()}`, title: '', area: '', priority: 'A', link: '', status: 'new', bookedAt: null, note: '', source: 'manual', updatedAt: nowIso(),

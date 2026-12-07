@@ -237,6 +237,13 @@ try {
   await page.reload();
   await page.waitForSelector('.q[data-n="3"]');
 
+  // finishing an interview that navigates to the summary offers a backup; dismiss it
+  const dismissBackup = async () => {
+    await page.waitForSelector('#sheet [data-ask=backup]');
+    await page.click('#sheet [data-close]');
+    await page.waitForFunction(() => document.getElementById('sheet-host').hidden);
+  };
+
   step('13b resume, finish, abandon, edit past');
   // the LAST seed contact is used here so the contacts steps keep divar-1 as the first row
   const lastId = await page.evaluate(async () => (await import('./data.js')).SEED.at(-1).id);
@@ -246,6 +253,9 @@ try {
   assert((await page.textContent('#sheet')).includes('۵'), 'key list in finish sheet');
   await page.click('#sheet [data-ask=finish]');
   await page.waitForFunction(() => document.querySelector('#tab-summary h1')?.textContent.trim() === 'خلاصه');
+  assert((await page.textContent('#sheet h2')).includes('پشتیبان بگیرم؟') && !(await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).meta.lastBackupAt)), 'backup prompt after finish');
+  await dismissBackup();
+  assert(!(await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).meta.lastBackupAt)), 'dismissed prompt makes no backup');
   assert((await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).interviews[0].status)) === 'done', 'stored done');
   await page.click('nav [data-tab=interview]');
   assert((await page.textContent('#tab-interview')).includes('۱ از ۵'), 'progress 1 of 5');
@@ -274,6 +284,7 @@ try {
   await page.click('[data-end]');
   await page.click('#sheet [data-ask=finish]');
   await page.waitForSelector('#tab-summary:not([hidden]) h1');
+  await dismissBackup();
   assert((await page.evaluate((id) => JSON.parse(localStorage['interview-app-v1']).contacts.find((c) => c.id === id).status, lastId)) === 'done', 'contact marked done');
   await page.evaluate((id) => { import('./app.js').then((m) => { window.__p = m.beginFor(id); }); }, lastId);
   await page.waitForSelector('#sheet [data-ask=continue]');
@@ -344,6 +355,7 @@ try {
   await page.click('[data-end]');
   await page.click('#sheet [data-ask=finish]');
   await page.waitForSelector('#tab-summary:not([hidden]) h1');
+  await dismissBackup();
   await page.click('nav [data-tab=contacts]');
   await page.click('[data-filter=done]');
   const doneRow = rows.filter({ hasText: seed[0].title });
@@ -449,7 +461,7 @@ try {
   assert((await sum.locator('.verdict').count()) === 0 && (await sum.locator('.tally').count()) === 0, 'under 5: no verdict, no boxes');
   assert((await sum.locator('#warn-rating').textContent()).includes('۱ مصاحبه'), 'missing rating names the count');
   assert((await sum.locator('#backup-stamp').getAttribute('class')).includes('stamp') && (await sum.locator('#backup-stamp').textContent()).trim() === 'هنوز پشتیبان نگرفته‌ای', 'no backup is red');
-  assert((await sum.locator('#summary-actions').count()) === 1 && (await sum.locator('#summary-actions').innerHTML()) === '', 'empty #summary-actions');
+  assert((await sum.locator('#summary-actions').count()) === 1 && (await sum.locator('#summary-actions button').count()) === 4 && (await sum.locator('#summary-actions').textContent()).includes('۲ ردیف'), '#summary-actions has 4 buttons and the row count');
   assert((await sum.locator('h2').textContent()).trim() === 'مصاحبه‌ها', 'list heading');
   const ids = await sum.locator('[data-iv]').evaluateAll((els) => els.map((e) => e.dataset.iv));
   assert(ids.join() === 't3,t2,t1,t0', 'newest first ' + ids);
@@ -523,6 +535,69 @@ try {
   await page.reload();
   await page.waitForSelector('nav [data-tab=summary]');
 
+  step('20b export, backup, restore');
+  const lsRaw = () => page.evaluate(() => localStorage['interview-app-v1']);
+  const toastText = () => page.evaluate(() => document.getElementById('toast').textContent);
+  await seedState([['done', 'strong'], ['done', 'weak']], { lastBackupAt: null });
+  await openSummary();
+  const [csvDl] = await Promise.all([page.waitForEvent('download'), sum.locator('[data-csv]').click()]);
+  assert(/^accountant-log-\d{4}-\d{2}-\d{2}\.csv$/.test(csvDl.suggestedFilename()), 'csv name ' + csvDl.suggestedFilename());
+  const csvBytes = fs.readFileSync(await csvDl.path());
+  assert(csvBytes[0] === 0xef && csvBytes[1] === 0xbb && csvBytes[2] === 0xbf, 'csv starts with BOM');
+  assert(csvBytes.toString('utf8').slice(1).startsWith('date,name,channel,city,'), 'csv header');
+  await page.waitForFunction(() => JSON.parse(localStorage['interview-app-v1']).meta.lastCsvAt);
+  const [bkDl] = await Promise.all([page.waitForEvent('download'), sum.locator('[data-backup]').click()]);
+  assert(/^interview-backup-\d{4}-\d{2}-\d{2}\.json$/.test(bkDl.suggestedFilename()), 'backup name');
+  const bkText = fs.readFileSync(await bkDl.path(), 'utf8');
+  assert(JSON.parse(bkText).v === 1, 'backup json v1');
+  await page.waitForFunction(() => JSON.parse(localStorage['interview-app-v1']).meta.lastBackupAt);
+  await page.waitForFunction(() => document.getElementById('backup-stamp').textContent.includes('امروز'));
+  assert(!(await sum.locator('#backup-stamp').getAttribute('class')).includes('stamp'), 'stamp not red restored backup');
+  // bad file
+  const rawBefore = await lsRaw();
+  await page.setInputFiles('#restore-file', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"v":2}') });
+  await page.waitForFunction(() => document.getElementById('toast').textContent.includes('این فایل پشتیبان این برنامه نیست'));
+  assert((await lsRaw()) === rawBefore && (await page.evaluate(() => localStorage['interview-app-v1-before-restore'] ?? null)) === null, 'bad file changes nothing');
+  // restore fails safe when the copy cannot be written
+  const addManual = () => page.evaluate(async () => {
+    const m = await import('./app.js');
+    m.state.contacts.push({ id: 'm-x', title: 'دستی', area: '', priority: 'A', link: '', status: 'new', bookedAt: null, note: '', source: 'manual', updatedAt: new Date().toISOString() });
+    m.state.meta.persisted = true;
+    m.save();
+  });
+  const good = { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(bkText) };
+  await addManual();
+  await page.evaluate(() => {
+    window.__setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) { if (k.endsWith('before-restore')) throw new Error('quota'); return window.__setItem.call(this, k, v); };
+  });
+  await page.setInputFiles('#restore-file', good);
+  await page.waitForSelector('#sheet [data-ask=go]');
+  await page.click('#sheet [data-ask=go]');
+  await page.waitForFunction(() => document.getElementById('toast').textContent.includes('بازیابی انجام نشد: نسخه‌ی فعلی ذخیره نشد'));
+  assert((await page.evaluate(async () => (await import('./app.js')).state.contacts.some((c) => c.id === 'm-x'))), 'failed copy keeps current state');
+  assert(JSON.parse(await lsRaw()).contacts.some((c) => c.id === 'm-x'), 'failed copy keeps stored state');
+  await page.evaluate(() => { Storage.prototype.setItem = window.__setItem; });
+  // good restore
+  await page.setInputFiles('#restore-file', good);
+  await page.waitForSelector('#sheet [data-ask=go]');
+  const sheetText = await page.textContent('#sheet');
+  assert(sheetText.includes(`${seed.length}`.replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]) + ' مخاطب') && sheetText.includes('۲ مصاحبه'), 'confirm shows counts ' + sheetText);
+  await page.click('#sheet [data-ask=go]');
+  await closed();
+  await page.waitForFunction(() => document.getElementById('toast').textContent.includes('بازیابی شد'));
+  const restored = JSON.parse(await lsRaw());
+  assert(!restored.contacts.some((c) => c.id === 'm-x') && restored.contacts.length === seed.length, 'manual contact gone');
+  assert(restored.meta.persisted === true, 'persisted kept from this phone');
+  assert(JSON.parse(await page.evaluate(() => localStorage['interview-app-v1-before-restore'])).contacts.some((c) => c.id === 'm-x'), 'before-restore copy holds the old state');
+  // finishing shows the backup prompt
+  await page.evaluate(async () => { (await import('./app.js')).startInterview(null, 'walkin'); });
+  await page.waitForSelector('[data-end]');
+  await page.click('[data-end]');
+  await page.click('#sheet [data-ask=finish]');
+  await page.waitForSelector('#tab-summary:not([hidden]) h1');
+  await dismissBackup();
+
   step('21 no errors');
   assert(errors.length === 0, errors.join('\n'));
 } catch (e) {
@@ -531,5 +606,5 @@ try {
   await browser.close();
   server?.close();
 }
-if (failed) { console.error(failed.message); console.error(errors.join('\n')); process.exit(1); }
+if (failed) { console.error(process.env.STACK ? failed.stack : failed.message); console.error(errors.join('\n')); process.exit(1); }
 console.log('smoke ok');
