@@ -622,14 +622,11 @@ try {
   await page.waitForSelector('#tab-summary:not([hidden]) h1');
   await dismissBackup();
 
-  step('21 service worker ready');
-  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
-  await page.click('nav [data-tab=summary]');
-  await page.waitForFunction(() => document.getElementById('offline-status')?.textContent.trim() === 'آماده‌ی کار آفلاین');
-
-  step('22 sw ASSETS match shipped files');
+  step('21 sw ASSETS match shipped files');
   {
     const src = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    assert(src.match(/const CACHE = 'interview-([^']+)'/)?.[1] === appSrc.match(/VERSION = '([^']+)'/)?.[1], 'sw CACHE matches app VERSION');
     const listed = [...src.match(/const ASSETS = \[([^\]]*)\]/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
     for (const a of listed) assert(a === './' || fs.existsSync(path.join(ROOT, a)), 'ASSETS path exists: ' + a);
     const shipped = [
@@ -638,6 +635,14 @@ try {
     ];
     for (const f of shipped) assert(listed.includes(f), 'shipped file missing from ASSETS: ' + f);
   }
+
+  step('22 service worker ready');
+  await page.evaluate(() => Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise((_, rej) => setTimeout(() => rej(new Error('service worker never became ready (10s)')), 10000)),
+  ]));
+  await page.click('nav [data-tab=summary]');
+  await page.waitForFunction(() => document.getElementById('offline-status')?.textContent.trim() === 'آماده‌ی کار آفلاین');
 
   step('23 offline reload (last browser step)');
   // an in-progress interview with a note, so reload has stored data to show
@@ -652,7 +657,7 @@ try {
   assert((await page.locator('nav [data-tab]').count()) === 3, 'offline: tab bar renders');
   assert((await page.locator('h1:visible').count()) >= 1, 'offline: h1 present');
   assert((await page.textContent('.q[data-n="2"] .note1')).trim() === 'یادداشت آفلاین', 'offline: stored note shown');
-  assert(await page.evaluate(() => document.fonts.check("16px Vazirmatn")), 'offline: font available');
+  assert((await page.evaluate(async () => (await document.fonts.load('16px Vazirmatn')).length)) > 0, 'offline: font loads');
 
   step('24 no errors');
   const real = errors.filter((e) => !e.includes('net::ERR_INTERNET_DISCONNECTED'));

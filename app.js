@@ -10,7 +10,7 @@ export let state;
 export const view = { tab: 'interview', editingId: null, filter: 'todo', contact: null };
 let saveError = false;
 let lastSavedAt = null;
-// Task 9 sets this when the service worker is ready; renderers read it.
+// Set once the service worker is ready; renderers read it so the text survives re-renders.
 export let offlineReady = false;
 export const setOfflineReady = (v) => { offlineReady = !!v; };
 
@@ -949,17 +949,19 @@ function watchUpdates(reg) {
     $('update-reload').onclick = () => {
       reloading = true;
       worker.postMessage('SKIP_WAITING');
+      if (!navigator.serviceWorker.controller) location.reload(); // uncontrolled page gets no controllerchange
     };
   };
-  // controllerchange also fires on the very first install; only reload when the user asked
+  const track = (w) => w.addEventListener('statechange', () => {
+    if (w.state === 'installed' && navigator.serviceWorker.controller) offer(w);
+  });
+  // no clients.claim(), so the first install fires no controllerchange; the guard keeps it that way
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloading) location.reload(); });
   if (reg.waiting) offer(reg.waiting);
-  reg.addEventListener('updatefound', () => {
-    const w = reg.installing;
-    w.addEventListener('statechange', () => {
-      if (w.state === 'installed' && navigator.serviceWorker.controller) offer(w);
-    });
-  });
+  if (reg.installing) track(reg.installing);
+  reg.addEventListener('updatefound', () => track(reg.installing));
+  // a home-screen app reopened from memory does not re-check on its own
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update(); });
 }
 
 if ('serviceWorker' in navigator) {
