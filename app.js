@@ -291,7 +291,7 @@ function boot() {
   try { raw = localStorage.getItem(KEY); } catch { /* blocked storage: first save reports it */ }
   const parsed = parseState(raw, SEED, new Date().toISOString());
   state = parsed.state;
-  if (history.state?.sheet) history.replaceState(null, ''); // reload left a stale sheet entry
+  if (history.state?.sheet) history.back(); // reload left a stale sheet entry; pop it (popstate ignored: no sheet open)
   go('interview');
   if (parsed.error === 'corrupt') {
     let kept = false;

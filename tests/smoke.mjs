@@ -97,6 +97,7 @@ try {
   assert(page.url() === url0, 'dblclick cancel stays on page ' + page.url());
   await page.evaluate(async () => { const m = await import('./app.js'); m.openSheet('<h2>t</h2>'); m.closeSheet(); m.closeSheet(); });
   await page.waitForFunction(() => document.getElementById('sheet-host').hidden);
+  await page.waitForTimeout(300); // a stray second back() navigates async
   assert(page.url() === url0, 'double closeSheet stays on page');
   // dialog has an accessible name; inert restored
   await page.evaluate(async () => { (await import('./app.js')).openSheet('<h2>نام</h2>'); });
@@ -130,6 +131,17 @@ try {
   assert(copied.ok === false && copied.val === '<b>متن</b>' && copied.ro, 'copy fallback sheet ' + JSON.stringify(copied));
   await page.goBack();
   assert(!(await opened()), 'fallback sheet closed by back');
+  // reload with a sheet open: first back must reach the real earlier entry
+  const prev = page.url();
+  await page.goto(prev.split('?')[0] + '?a');
+  await page.evaluate(async () => { (await import('./app.js')).openSheet('<h2>x</h2>'); });
+  await page.reload();
+  await page.waitForTimeout(500);
+  assert(page.url().endsWith('?a') && (await page.evaluate(() => !history.state)), 'reload settles on the page without a sheet');
+  await page.goBack();
+  await page.waitForTimeout(300);
+  assert(page.url() === prev.split('?')[0], 'first back after reload leaves the page ' + page.url());
+  await page.waitForSelector('h1:visible');
   // toast
   await page.evaluate(async () => { (await import('./app.js')).toast('سلام'); });
   assert(await page.locator('#toast [role=status], #toast[role=status]').first().isVisible(), 'toast visible');
