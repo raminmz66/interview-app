@@ -651,7 +651,7 @@ try {
   await seedState([], { persisted: true });
   await openSummary();
   const foot = await sum.locator('.foot').textContent();
-  assert(foot.includes('ذخیره‌ی ماندگار: فعال') && foot.includes('نسخه‌ی ۲') && !foot.includes('v') && (await sum.locator('#offline-status').count()) === 1, 'footer text');
+  assert(foot.includes('ذخیره‌ی ماندگار: فعال') && /نسخه‌ی [۰-۹]+/.test(foot) && !foot.includes('v') && (await sum.locator('#offline-status').count()) === 1, 'footer text');
   assert(!(await sum.locator('#backup-stamp').getAttribute('class')).includes('stamp') && (await sum.locator('#backup-stamp').textContent()).trim() === 'هنوز پشتیبان نگرفته‌ای', 'no red stamp with nothing to back up');
   await seedState([], { persisted: false });
   await openSummary();

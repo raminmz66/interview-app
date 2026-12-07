@@ -3,7 +3,7 @@ import { parseState, tally, isHit, daysAgoText, toFa, emptyKeys, newInterview, n
 import { SEED, SHORT, ORDER, QUESTIONS, GROUPS, FIELDS, FACT_KEYS, FOLLOWUPS, BEFORE_START, MAIN_RULE, DONT_DO, PITCH, PAIN_HELP, OPENERS, STATUS_LABELS, RULE_AFTER_5, RULE_AFTER_10 } from './data.js';
 
 export const KEY = 'interview-app-v1';
-export const VERSION = 'v2';
+export const VERSION = 'v3';
 
 export let state;
 // filter: contacts chip; contact: the contact open in the edit sheet (a draft until its first input)

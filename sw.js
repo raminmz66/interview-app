@@ -1,5 +1,5 @@
 // To ship an update: bump VERSION in app.js and CACHE here together, e.g. v2 -> v3.
-const CACHE = 'interview-v2';
+const CACHE = 'interview-v3';
 const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'logic.js', 'data.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon-180.png', 'fonts/Vazirmatn-Regular.ttf', 'fonts/Vazirmatn-SemiBold.ttf', 'fonts/Vazirmatn-Bold.ttf'];
 
 // No skipWaiting here: a new worker waits until the page asks (SKIP_WAITING message).
