@@ -23,15 +23,13 @@ export const esc = (s) =>
 /* ---------- storage ---------- */
 
 function paintSave() {
-  const text = saveError
-    ? 'ذخیره نشد. همین حالا پشتیبان بگیر.'
-    : lastSavedAt
-      ? `ذخیره شد، ${toFa(lastSavedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }))}`
-      : '';
-  $('saveline').textContent = text;
-  $('saveline').classList.toggle('err', saveError);
+  const text = lastSavedAt
+    ? `ذخیره شد، ${toFa(lastSavedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }))}`
+    : '';
+  // on error the red bar speaks (and the live region); the plain line stays empty
+  $('saveline').textContent = saveError ? '' : text;
   // success text is not announced; only the error goes to a live region
-  $('save-alert').textContent = saveError ? text : '';
+  $('save-alert').textContent = saveError ? 'ذخیره نشد. همین حالا پشتیبان بگیر.' : '';
   $('save-bar').hidden = !saveError;
 }
 
@@ -261,7 +259,7 @@ export async function finishInterview(iv, { skipNav = false } = {}) {
   ]);
   if (pick === 'pain') {
     if (view.tab !== 'interview' || view.editingId) { view.editingId = null; go('interview'); }
-    showQuestion(14);
+    showQuestion(14, { focus: false });
     return false;
   }
   if (pick !== 'finish') return false;
@@ -409,12 +407,17 @@ function rowHtml(q, iv) {
 function renderInterview(root) {
   const iv = currentInterview();
   if (!iv) {
-    const done = state.interviews.filter((i) => i.status === 'done').length;
-    const goal = done < 5 ? 5 : 10;
+    const t = tally(state.interviews);
+    const done = t.done;
+    // under 5: count to 5. After a passed 5-check: count to 10. A failed check shows the stop verdict instead of a goal.
+    const goal = done < 5 ? 5 : t.pass5 && done < 10 ? 10 : 0;
+    const note = done < 5
+      ? `<p class="meta">بعد از ۵ مصاحبه: اگر دست‌کم ۳ نفر پیگیری مدارک یا مهلت‌ها را جزو ۳ درد اصلی‌شان بدانند و نمونه‌ی تازه بگویند، ادامه می‌دهم.</p>`
+      : t.pass5 ? `<p class="meta">${esc(RULE_AFTER_10)}</p>` : `<p class="verdict no">${STOP}</p><p class="meta">${esc(RULE_AFTER_5)}</p>`;
     root.innerHTML = `<div class="top"><h1>مصاحبه</h1></div>
-      <div class="row"><div class="big">${done > 10 ? `${toFa(done)} مصاحبه` : `${toFa(done)} از ${toFa(goal)}`}</div>
-      <div class="bar" aria-hidden="true"><i style="width:${Math.min(done / goal, 1) * 100}%"></i></div>
-      <p class="meta">بعد از ۵ مصاحبه: اگر دست‌کم ۳ نفر پیگیری مدارک یا مهلت‌ها را جزو ۳ درد اصلی‌شان بدانند و نمونه‌ی تازه بگویند، ادامه می‌دهم.</p></div>
+      <div class="row"><div class="big">${goal ? `${toFa(done)} از ${toFa(goal)}` : `${toFa(done)} مصاحبه`}</div>
+      ${goal ? `<div class="bar" aria-hidden="true"><i style="width:${Math.min(done / goal, 1) * 100}%"></i></div>` : ''}
+      ${note}</div>
       <div class="stack"><button type="button" class="pri" data-pick>انتخاب از مخاطبان</button>
       <button type="button" data-walkin>مصاحبه بدون مخاطب</button></div>`;
     syncTimer();
@@ -458,7 +461,8 @@ function syncTimer(iv) {
   timerId = iv?.status === 'active' && view.tab === 'interview' ? setInterval(tickTimer, 1000) : 0;
 }
 
-function showQuestion(n) {
+// focus:false lands on the first choice group (the rating) instead of the note
+function showQuestion(n, { focus = true } = {}) {
   const iv = currentInterview();
   const q = QUESTIONS.find((x) => x.n === n);
   if (!iv || !q) return;
@@ -478,6 +482,10 @@ function showQuestion(n) {
     const b = e.target.closest('[data-step]');
     if (b) showQuestion(sheetN + +b.dataset.step);
   };
+  if (!focus) {
+    sheet.querySelector('.seg')?.scrollIntoView({ block: 'center' });
+    return;
+  }
   const note = sheet.querySelector('textarea[data-f^="notes."]');
   note.focus({ preventScroll: true });
   // keep the note clear of the sticky nav
@@ -634,7 +642,7 @@ function renderSummary(root) {
     <footer class="foot">
       <p>ذخیره‌ی ماندگار: ${PERSIST_TEXT[state.meta.persisted] ?? 'پشتیبانی نمی‌شود'}</p>
       <p id="offline-status">${offlineReady ? 'آماده‌ی کار آفلاین' : ''}</p>
-      <p>نسخه‌ی <bdi>${toFa(VERSION)}</bdi></p>
+      <p>نسخه‌ی <bdi>${toFa(VERSION.replace(/^v/, ''))}</bdi></p>
       <button type="button" data-guide>راهنما</button>
     </footer>`;
   root.onclick = async (e) => {
@@ -713,9 +721,14 @@ export async function restoreJson(file) {
   }
   if (!result.ok) { toast('این فایل پشتیبان این برنامه نیست', { error: true, ms: 6000 }); return; }
   const { contacts, interviews } = result.counts;
-  const when = new Date(file.lastModified);
+  // newest change inside the file; file.lastModified changes when a chat app re-downloads it
+  const stamps = [...result.state.interviews.flatMap((i) => [i.startedAt, i.endedAt, i.updatedAt]), ...result.state.contacts.map((c) => c.updatedAt)]
+    .map(Date.parse).filter(Number.isFinite);
+  const last = stamps.length ? new Date(Math.max(...stamps)) : null;
+  // non-breaking spaces keep the date and time on one line
+  const lastLine = last ? `\nآخرین تغییر در فایل: ${`${faDate(last.toISOString())}، ${toFa(hhmm(last))}`.replace(/ /g, '\u00a0')}.` : '';
   const live = state.interviews.some((i) => i.status === 'active');
-  const body = `${toFa(contacts)} مخاطب، ${toFa(interviews)} مصاحبه. فایل پشتیبان: ${faDate(when.toISOString())}، ${toFa(hhmm(when))}.\nهمه‌ی داده‌های فعلی جایگزین می‌شود.${live ? '\nمصاحبه‌ی در حال انجام هم جایگزین می‌شود.' : ''}`;
+  const body = `${toFa(contacts)} مخاطب، ${toFa(interviews)} مصاحبه.${lastLine}\nهمه‌ی داده‌های فعلی جایگزین می‌شود.${live ? '\nمصاحبه‌ی در حال انجام هم جایگزین می‌شود.' : ''}`;
   const pick = await ask('بازیابی از پشتیبان', body, [{ id: 'go', label: 'جایگزین کن', kind: 'danger' }]);
   if (pick !== 'go') return;
   try {

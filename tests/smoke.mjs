@@ -229,13 +229,21 @@ try {
 
   step('13 storage failure');
   await page.evaluate(() => { window.__si = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new Error('quota'); }; });
-  await page.click('.q[data-n="1"]');
   assert(await page.locator('#save-bar').isHidden(), 'no error bar before a failed save');
+  await page.evaluate(async () => { (await import('./app.js')).save(); });
+  // no sheet open: the bar sits in the flow and covers nothing
+  assert(await page.locator('#save-bar').isVisible(), 'error bar visible without a sheet');
+  assert(await page.evaluate(() => document.getElementById('save-bar').getBoundingClientRect().bottom <= document.querySelector('[data-end]').getBoundingClientRect().top), 'bar sits above the header buttons');
+  await page.click('[data-end]'); // a covered button would not open the finish sheet
+  await page.waitForSelector('#sheet [data-ask=finish]');
+  await page.click('#sheet [data-close]');
+  await page.waitForFunction(() => document.getElementById('sheet-host').hidden);
+  await page.click('.q[data-n="1"]');
   await page.fill('#sheet textarea', 'بدون ذخیره');
-  assert((await page.textContent('#saveline')).includes('ذخیره نشد. همین حالا پشتیبان بگیر.'), 'save error line');
+  assert((await page.textContent('#saveline')).trim() === '' && (await page.textContent('#save-alert')).includes('ذخیره نشد. همین حالا پشتیبان بگیر.') && (await page.textContent('#save-bar')).includes('ذخیره نشد'), 'error text lives in the bar, not the save line');
   assert((await page.inputValue('#sheet textarea')) === 'بدون ذخیره', 'text kept');
   // the error bar shows above the open sheet and its backup button works from memory
-  assert(await page.locator('#save-bar').isVisible() && (await page.textContent('#save-bar')).includes('ذخیره نشد'), 'error bar visible over sheet');
+  assert(await page.locator('#save-bar').isVisible(), 'error bar visible over sheet');
   assert(await page.evaluate(() => { const r = document.getElementById('save-bar').getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('#save-bar') !== null; }), 'error bar is the top layer');
   assert(!(await page.evaluate(() => document.getElementById('sheet-host').hidden)), 'sheet still open under the bar');
   const [memDl] = await Promise.all([page.waitForEvent('download'), page.click('#save-bar button')]);
@@ -265,6 +273,11 @@ try {
   await page.click('#sheet [data-ask=pain]');
   await page.waitForSelector('#sheet [data-f="facts.pain_rating"]');
   assert((await page.textContent('#sheet h2')).includes('سؤال ۱۴'), 'pain option opens question 14');
+  assert(await page.evaluate(() => {
+    const seg = document.querySelector('#sheet .seg').getBoundingClientRect();
+    const sh = document.getElementById('sheet').getBoundingClientRect();
+    return document.activeElement?.dataset.f !== 'notes.q14' && seg.top >= sh.top && seg.bottom <= sh.bottom;
+  }), 'pain option lands on the rating, not the note');
   await page.click('#sheet [data-close]');
   await page.waitForFunction(() => document.getElementById('sheet-host').hidden);
   assert((await page.locator('#timer').count()) === 1, 'interview still active after the pain detour');
@@ -431,7 +444,7 @@ try {
   assert(before.status === 'new' && after.status === 'messaged' && after.updatedAt !== before.updatedAt, 'select changed status and updatedAt');
   assert(await page.evaluate((id) => document.activeElement?.dataset.status === id, seed[1].id), 'focus back on the row select');
   await row1.locator('.act').click();
-  assert((await page.locator('#sheet .rb').count()) === 1 && (await page.textContent('#sheet .rb')).trim() === '', 'book sheet readback empty at first');
+  assert((await page.locator('#sheet .rb').count()) === 1 && (await page.textContent('#sheet .rb')).trim() === '' && (await page.locator('#sheet .rb').evaluate((e) => getComputedStyle(e).display)) === 'none', 'book sheet readback empty and takes no space at first');
   await page.fill('#sheet #book-at', '2026-12-10T10:30');
   const bookRb = (await page.textContent('#sheet .rb')).trim();
   assert(bookRb.includes('آذر') && bookRb.includes('۱۰:۳۰') && !/\d/.test(bookRb), 'book readback in Jalali: ' + bookRb);
@@ -570,7 +583,7 @@ try {
   await seedState([], { persisted: true });
   await openSummary();
   const foot = await sum.locator('.foot').textContent();
-  assert(foot.includes('ذخیره‌ی ماندگار: فعال') && foot.includes('v۱') && (await sum.locator('#offline-status').count()) === 1, 'footer text');
+  assert(foot.includes('ذخیره‌ی ماندگار: فعال') && foot.includes('نسخه‌ی ۱') && !foot.includes('v') && (await sum.locator('#offline-status').count()) === 1, 'footer text');
   assert(!(await sum.locator('#backup-stamp').getAttribute('class')).includes('stamp') && (await sum.locator('#backup-stamp').textContent()).trim() === 'هنوز پشتیبان نگرفته‌ای', 'no red stamp with nothing to back up');
   await seedState([], { persisted: false });
   await openSummary();
@@ -603,6 +616,13 @@ try {
     return (await page.textContent('#tab-interview .big')).trim();
   };
   assert((await emptyBig(4)) === '۴ از ۵' && (await emptyBig(5)) === '۵ از ۱۰' && (await emptyBig(12)) === '۱۲ مصاحبه', 'progress target 5, then 10, then plain count');
+  // a failed 5-check: no 10-goal, the stop verdict and the 5-rule instead
+  await seedState(Array.from({ length: 5 }, () => ['done', 'weak']), {});
+  await page.reload();
+  await page.waitForSelector('#tab-interview .big');
+  assert((await page.textContent('#tab-interview .big')).trim() === '۵ مصاحبه' && (await page.locator('#tab-interview .bar').count()) === 0, 'failed check: plain count, no bar');
+  assert((await page.textContent('#tab-interview .verdict.no')).trim() === 'بایست یا مسیر را عوض کن', 'failed check: stop verdict');
+  assert((await page.textContent('#tab-interview .row')).includes(await page.evaluate(async () => (await import('./data.js')).RULE_AFTER_5)), 'failed check: rule 5 text');
   // walk-in title falls back to the typed name; timer turns red after 20 minutes
   await seedState([], {});
   await page.reload();
@@ -712,7 +732,7 @@ try {
   await page.setInputFiles('#restore-file', good);
   await page.waitForSelector('#sheet [data-ask=go]');
   const sheetText = await page.textContent('#sheet');
-  assert(sheetText.includes('فایل پشتیبان:') && sheetText.includes('مصاحبه‌ی در حال انجام هم جایگزین می‌شود'), 'confirm shows file date and the active interview ' + sheetText);
+  assert(sheetText.includes('آخرین تغییر در فایل:') && sheetText.includes('مصاحبه‌ی در حال انجام هم جایگزین می‌شود'), 'confirm shows file date and the active interview ' + sheetText);
   assert(sheetText.includes(`${seed.length}`.replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]) + ' مخاطب') && sheetText.includes('۲ مصاحبه'), 'confirm shows counts ' + sheetText);
   await page.click('#sheet [data-ask=go]');
   await closed();
@@ -722,6 +742,26 @@ try {
   assert(restored.meta.persisted === true, 'persisted kept from this phone');
   assert(restored.meta.lastBackupAt, 'newer lastBackupAt kept after restore');
   assert(JSON.parse(await page.evaluate(() => localStorage['interview-app-v1-before-restore'])).contacts.some((c) => c.id === 'm-x'), 'before-restore copy holds the old state');
+  // the confirm shows the newest change inside the file, not the file's own date
+  {
+    const old = JSON.parse(bkText);
+    const T = '2020-03-05T10:00:00.000Z';
+    old.interviews.forEach((i) => { i.startedAt = T; i.endedAt = T; i.updatedAt = T; });
+    old.contacts.forEach((c) => { c.updatedAt = T; });
+    await page.setInputFiles('#restore-file', { name: 'o.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(old)) });
+    await page.waitForSelector('#sheet [data-ask=go]');
+    const txt = await page.textContent('#sheet');
+    const want = await page.evaluate(async (t) => { const d = new Date(t); return `${(await import('./logic.js')).faDate(t)}، ${(await import('./logic.js')).toFa(d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }))}`.replace(/ /g, '\u00a0'); }, T);
+    assert(txt.includes('آخرین تغییر در فایل: ' + want), 'confirm shows newest change in file: ' + txt);
+    await page.click('#sheet [data-close]');
+    await closed();
+    old.interviews = []; old.contacts = [];
+    await page.setInputFiles('#restore-file', { name: 'e.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(old)) });
+    await page.waitForSelector('#sheet [data-ask=go]');
+    assert(!(await page.textContent('#sheet')).includes('آخرین تغییر'), 'no stamps, no line');
+    await page.click('#sheet [data-close]');
+    await closed();
+  }
   // a backup stamped newer than the phone's wins
   const future = '2099-01-01T00:00:00.000Z';
   const newer = JSON.parse(bkText);
