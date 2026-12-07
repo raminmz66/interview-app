@@ -414,7 +414,98 @@ try {
   await page.click('#tab-contacts [data-all]');
   assert((await page.getAttribute('[data-filter=more]', 'aria-pressed')) === 'true' && (await rows.count()) === seed.length, 'show all switches to بیشتر');
 
-  step('20 no errors');
+  step('21 summary tab');
+  const orig = await page.evaluate(() => localStorage['interview-app-v1']);
+  // specs: [status, pain_rating, pilot_interest]; interview i started (n - i) * 3 days ago, newest last
+  const seedState = (specs, meta = {}) => page.evaluate(async ({ specs, meta }) => {
+    const L = await import('./logic.js');
+    const D = await import('./data.js');
+    const t0 = Date.now();
+    const st = L.newState(D.SEED, new Date(t0).toISOString());
+    st.meta = { ...st.meta, onboarded: true, ...meta };
+    st.interviews = specs.map(([status, pain, pilot], i) => {
+      const at = new Date(t0 - (specs.length - i) * 3 * 86400000);
+      const iv = L.newInterview({ id: 't' + i, contactId: i < 3 ? D.SEED[i].id : null, channel: 'divar', now: at });
+      iv.status = status;
+      if (status === 'done') iv.endedAt = new Date(at.getTime() + 1800000).toISOString();
+      iv.facts.pain_rating = pain || '';
+      iv.facts.pilot_interest = pilot || '';
+      return iv;
+    });
+    localStorage['interview-app-v1'] = JSON.stringify(st);
+  }, { specs, meta });
+  const openSummary = async () => {
+    await page.reload();
+    await page.waitForSelector('nav [data-tab=summary]');
+    await page.click('nav [data-tab=summary]');
+    await page.waitForSelector('#tab-summary:not([hidden]) h1');
+  };
+  const sum = page.locator('#tab-summary');
+  // 1 and 4 and 5 (no backup) and 6 (list)
+  await seedState([['done', 'strong'], ['done', ''], ['abandoned'], ['active']], { lastBackupAt: null });
+  await openSummary();
+  const t1 = await sum.textContent();
+  assert(t1.includes('۲ از ۵ مصاحبه') && t1.includes((await page.evaluate(async () => (await import('./data.js')).RULE_AFTER_5))), 'under 5: count and rule text');
+  assert((await sum.locator('.verdict').count()) === 0 && (await sum.locator('.tally').count()) === 0, 'under 5: no verdict, no boxes');
+  assert((await sum.locator('#warn-rating').textContent()).includes('۱ مصاحبه'), 'missing rating names the count');
+  assert((await sum.locator('#backup-stamp').getAttribute('class')).includes('stamp') && (await sum.locator('#backup-stamp').textContent()).trim() === 'هنوز پشتیبان نگرفته‌ای', 'no backup is red');
+  assert((await sum.locator('#summary-actions').count()) === 1 && (await sum.locator('#summary-actions').innerHTML()) === '', 'empty #summary-actions');
+  assert((await sum.locator('h2').textContent()).trim() === 'مصاحبه‌ها', 'list heading');
+  const ids = await sum.locator('[data-iv]').evaluateAll((els) => els.map((e) => e.dataset.iv));
+  assert(ids.join() === 't3,t2,t1,t0', 'newest first ' + ids);
+  const off = sum.locator('[data-iv=t2]');
+  assert((await off.getAttribute('class')).includes('off') && (await off.locator('[data-del]').count()) === 1 && (await sum.locator('[data-del]').count()) === 1, 'abandoned greyed with delete only there');
+  assert((await sum.locator('[data-iv=t3]').textContent()).includes('در حال انجام'), 'active label');
+  // row buttons (.qbtn) stretch over the whole row with ::after, so their row is the tap target
+  for (const b of await sum.locator('button:visible:not(.qbtn)').all()) assert((await b.boundingBox()).height >= 44, 'tap target ' + (await b.textContent()));
+  for (const r of await sum.locator('.crow').all()) assert((await r.boundingBox()).height >= 44, 'row tap target');
+  await off.locator('[data-del]').click();
+  await page.click('#sheet [data-ask=delete]');
+  await page.waitForFunction(() => !document.querySelector('#tab-summary [data-iv=t2]'));
+  assert((await sum.locator('[data-iv]').count()) === 3 && (await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).interviews.length)) === 3, 'abandoned deleted');
+  await sum.locator('[data-iv=t1] [data-open]').click();
+  await page.waitForSelector('#tab-interview .banner');
+  assert((await page.textContent('#tab-interview .banner')).includes('ویرایش مصاحبه‌ی'), 'done row opens edit');
+  await page.click('[data-done]');
+  await page.waitForSelector('#tab-summary:not([hidden]) h1');
+  await sum.locator('[data-iv=t3] [data-resume]').click();
+  await page.waitForSelector('#timer');
+  // 2 and 5 (fresh backup)
+  await seedState([['done', 'strong'], ['done', 'medium'], ['done', 'weak'], ['done', 'strong'], ['done', 'weak']], { lastBackupAt: new Date().toISOString() });
+  await openSummary();
+  assert((await sum.locator('.tally i').count()) === 5 && (await sum.locator('.tally i.y').count()) === 3, '5 boxes, 3 filled');
+  assert((await sum.locator('.verdict').first().textContent()).trim() === 'ادامه بده: ۳ نفر از ۵ نفر درد واقعی گفتند', 'verdict continue');
+  assert((await sum.locator('#warn-rating').count()) === 0, 'no warning when all rated');
+  assert(!(await sum.locator('#backup-stamp').getAttribute('class')).includes('stamp') && (await sum.locator('#backup-stamp').textContent()).trim() === 'آخرین پشتیبان: امروز', 'fresh backup not red');
+  assert((await sum.locator('#tally10').count()) === 0, 'no second card under 10');
+  // 3 and 5 (backup older than last interview)
+  await seedState([['done', 'strong'], ['done', 'weak'], ['done', 'weak'], ['done', 'medium'], ['done', 'weak']], { lastBackupAt: new Date(Date.now() - 20 * 86400000).toISOString() });
+  await openSummary();
+  assert((await sum.locator('.verdict').first().textContent()).trim() === 'بایست یا مسیر را عوض کن', 'verdict stop');
+  assert((await sum.locator('#backup-stamp').getAttribute('class')).includes('stamp'), 'old backup is red');
+  // 10+: second card
+  const ten = (strong, yes) => Array.from({ length: 10 }, (_, i) => ['done', i < strong ? 'strong' : 'weak', i < yes ? 'yes' : 'no']);
+  await seedState(ten(5, 3), { lastBackupAt: new Date().toISOString() });
+  await openSummary();
+  assert((await sum.locator('#tally10 .verdict').textContent()).includes('دمو'), 'pass10 verdict');
+  await seedState(ten(5, 2), { lastBackupAt: new Date().toISOString() });
+  await openSummary();
+  assert((await sum.locator('#tally10 .verdict').textContent()).trim() === 'بایست یا مسیر را عوض کن', 'fail10 verdict');
+  // 7 footer
+  await seedState([], { persisted: true });
+  await openSummary();
+  const foot = await sum.locator('.foot').textContent();
+  assert(foot.includes('ذخیره‌ی ماندگار: فعال') && foot.includes('v1') && (await sum.locator('#offline-status').count()) === 1, 'footer text');
+  assert((await sum.locator('#backup-stamp').getAttribute('class')).includes('stamp'), 'no backup red even with no interviews (brief)');
+  await sum.locator('[data-guide]').click();
+  await page.waitForSelector('#onboard h1');
+  await page.click('#onboard-start');
+  await page.waitForSelector('#onboard', { state: 'detached' });
+  await page.evaluate((o) => { localStorage['interview-app-v1'] = o; }, orig);
+  await page.reload();
+  await page.waitForSelector('nav [data-tab=summary]');
+
+  step('22 no errors');
   assert(errors.length === 0, errors.join('\n'));
 } catch (e) {
   failed = e;

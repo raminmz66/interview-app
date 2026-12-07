@@ -155,3 +155,20 @@ details p{margin:0 0 10px;font-size:15px}
 #install-btn{width:100%;margin:4px 0 8px}
 
 @media (prefers-reduced-motion:reduce){.sheet,#toast span{animation:none}.facts-strip svg{transition:none}}
+
+/* summary tab */
+.tally{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr))}
+.tally svg{width:20px;height:20px}
+.verdict{font-size:18px;font-weight:700;line-height:1.5;margin:8px 0 0}
+.verdict.ok{color:var(--grn)}
+.verdict.no{color:var(--red)}
+.row .big+.help,.row .tally+.verdict+.help{margin-top:8px}
+p.bk{margin:12px 0}
+.ivrow{display:flex;align-items:center;gap:8px}
+.ivrow .ivb{flex:1;min-width:0}
+.off{background:transparent;border-style:dashed;color:var(--ink2)}
+.del{flex:none;min-height:44px;padding:0 14px;font-size:14px}
+.foot{margin-top:24px;padding-top:12px;border-top:1.5px solid var(--line)}
+.foot p{margin:0 0 4px;font-size:13px;color:var(--ink2)}
+.foot p:empty{display:none}
+.foot button{margin-top:8px}

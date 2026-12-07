@@ -1,6 +1,6 @@
 // App shell: state, storage, tabs, sheets, toast, clipboard, first-run card.
-import { parseState, toFa, emptyKeys, newInterview, normalizeDigits, tomanText, clockText, faDate, localDate, isFilled, keyHints, factsLine } from './logic.js';
-import { SEED, QUESTIONS, GROUPS, FIELDS, FACT_KEYS, FOLLOWUPS, BEFORE_START, MAIN_RULE, DONT_DO, PITCH, PAIN_HELP, OPENERS, STATUS_LABELS } from './data.js';
+import { parseState, tally, daysAgoText, toFa, emptyKeys, newInterview, normalizeDigits, tomanText, clockText, faDate, localDate, isFilled, keyHints, factsLine } from './logic.js';
+import { SEED, QUESTIONS, GROUPS, FIELDS, FACT_KEYS, FOLLOWUPS, BEFORE_START, MAIN_RULE, DONT_DO, PITCH, PAIN_HELP, OPENERS, STATUS_LABELS, RULE_AFTER_5, RULE_AFTER_10 } from './data.js';
 
 export const KEY = 'interview-app-v1';
 export const VERSION = 'v1';
@@ -56,7 +56,6 @@ const placeholder = (title) => (root) => {
 export const renderers = {
   interview: placeholder('مصاحبه'),
   contacts: placeholder('مخاطبان'),
-  summary: placeholder('خلاصه'),
 };
 
 export function render() {
@@ -534,6 +533,67 @@ function renderContacts(root) {
   };
 }
 renderers.contacts = renderContacts;
+
+/* ---------- summary tab ---------- */
+
+const STOP = 'بایست یا مسیر را عوض کن';
+const PERSIST_TEXT = { true: 'فعال', false: 'فعال نشد' };
+const IV_PILL = { active: ['m', 'در حال انجام'], done: ['d', 'انجام شد'], abandoned: ['', 'رها شده'] };
+const isHit = (iv) => ['strong', 'medium'].includes(iv.facts.pain_rating);
+
+function ivRow(iv) {
+  const c = state.contacts.find((x) => x.id === iv.contactId);
+  const title = esc(c?.title || 'بدون مخاطب');
+  const [cls, label] = IV_PILL[iv.status] ?? ['', ''];
+  const meta = `<div class="meta"><span>${faDate(iv.startedAt)}</span><span class="st ${cls}">${label}</span></div>`;
+  if (iv.status === 'abandoned') {
+    return `<div class="row ivrow off" data-iv="${esc(iv.id)}"><div class="ivb"><h3>${title}</h3>${meta}</div><button type="button" class="danger del" data-del="${esc(iv.id)}" aria-label="حذف ${title}">حذف</button></div>`;
+  }
+  const attr = iv.status === 'done' ? 'data-open' : 'data-resume';
+  return `<div class="row crow" data-iv="${esc(iv.id)}"><h3><button type="button" class="qbtn" ${attr}="${esc(iv.id)}">${title}</button></h3>${meta}</div>`;
+}
+
+function renderSummary(root) {
+  const t = tally(state.interviews);
+  const done = state.interviews.filter((i) => i.status === 'done').sort((a, b) => (a.startedAt < b.startedAt ? -1 : 1));
+  const verdict5 = t.pass5
+    ? `<p class="verdict ok">ادامه بده: ${toFa(t.hits)} نفر از ${toFa(t.done)} نفر درد واقعی گفتند</p>`
+    : `<p class="verdict no">${STOP}</p>`;
+  const card5 = `<div class="row">${t.done < 5
+    ? `<div class="big">${toFa(t.done)} از ۵ مصاحبه</div>`
+    : `<div class="tally" aria-hidden="true">${done.map((iv) => (isHit(iv) ? `<i class="y">${CHECK}</i>` : '<i></i>')).join('')}</div>${verdict5}`}
+    <p class="help">${RULE_AFTER_5}</p></div>`;
+  const card10 = t.pass10 === null ? '' : `<div class="row" id="tally10">${t.pass10
+    ? `<p class="verdict ok">دمو بساز: ${toFa(t.strong)} نفر درد قوی و ${toFa(t.pilotYes)} نفر پایلوت بله گفتند</p>`
+    : `<p class="verdict no">${STOP}</p><p class="help">درد قوی: ${toFa(t.strong)} نفر، پایلوت بله: ${toFa(t.pilotYes)} نفر</p>`}
+    <p class="help">${RULE_AFTER_10}</p></div>`;
+  const warn = t.missingRating ? `<p class="banner" id="warn-rating">${toFa(t.missingRating)} مصاحبه شدت درد ندارد. بدون آن، درد واقعی حساب نمی‌شود.</p>` : '';
+  const bk = state.meta.lastBackupAt;
+  const lastEnd = done.reduce((m, i) => (i.endedAt && i.endedAt > m ? i.endedAt : m), '');
+  const stale = !bk || bk < lastEnd;
+  const stamp = `<p id="backup-stamp" class="${stale ? 'stamp' : 'help'} bk">${bk ? `آخرین پشتیبان: ${daysAgoText(bk, Date.now())}` : 'هنوز پشتیبان نگرفته‌ای'}</p>`;
+  const list = [...state.interviews].sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0));
+  root.innerHTML = `<div class="top"><h1>خلاصه</h1></div>
+    ${card5}${card10}${warn}${stamp}
+    <div id="summary-actions"></div>
+    <h2 class="sec">مصاحبه‌ها</h2>
+    ${list.map(ivRow).join('')}
+    <footer class="foot">
+      <p>ذخیره‌ی ماندگار: ${PERSIST_TEXT[state.meta.persisted] ?? 'پشتیبانی نمی‌شود'}</p>
+      <p id="offline-status">${offlineReady ? 'آماده‌ی کار آفلاین' : ''}</p>
+      <p>نسخه‌ی <bdi>${VERSION}</bdi></p>
+      <button type="button" data-guide>راهنما</button>
+    </footer>`;
+  root.onclick = async (e) => {
+    const open = e.target.closest('[data-open]');
+    if (open) { openPast(open.dataset.open); return; }
+    if (e.target.closest('[data-resume]')) { view.editingId = null; go('interview'); return; }
+    const del = e.target.closest('[data-del]');
+    if (del) { if (await deleteInterview(del.dataset.del)) render(); return; }
+    if (e.target.closest('[data-guide]')) showOnboarding();
+  };
+}
+renderers.summary = renderSummary;
 
 const newManualContact = () => ({
   id: `m-${crypto.randomUUID()}`, title: '', area: '', priority: 'A', link: '', status: 'new', bookedAt: null, note: '', source: 'manual', updatedAt: nowIso(),
