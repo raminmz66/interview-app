@@ -310,7 +310,7 @@ try {
   assert(chips.join('|') === 'کارها|قرار|انجام‌شده|بیشتر', 'chips: ' + chips);
   // the last seed contact was finished in step 13b, so it is not a todo
   const todo = (await store()).contacts.filter((c) => ['new', 'messaged'].includes(c.status)).length;
-  assert(todo >= 29 && (await rows.count()) === todo, 'todo rows ' + (await rows.count()));
+  assert((await rows.count()) === seed.length - 1 && todo === seed.length - 1, 'todo rows ' + (await rows.count()));
   assert((await first.locator('h3').textContent()).trim() === seed[0].title, 'first row is divar-1');
   assert((await first.locator('[data-act=copy]').count()) === 1 && (await first.locator('a[target=_blank][rel=noopener][aria-label]').count()) === 1, 'copy action and divar link');
   assert((await first.locator('select option').count()) === 5, 'status select');
@@ -322,7 +322,7 @@ try {
   assert((await page.locator('#sheet button:has-text("کپی برای دوستم")').count()) === 1, 'friend copy button');
   await page.click('#sheet button:has-text("کپی پیام حسابدار")');
   assert((await page.evaluate(() => navigator.clipboard.readText())).startsWith('سلام، من رامین هستم'), 'clipboard text');
-  assert((await page.textContent('#toast')).includes('کپی شد'), 'copy toast');
+  await page.waitForFunction(() => document.getElementById('toast').textContent.includes('کپی شد'));
   await page.click('#sheet [data-mark]');
   await closed();
   assert((await first.locator('.st').textContent()).trim() === 'پیام دادم', 'pill messaged');
@@ -354,6 +354,25 @@ try {
   await page.click('[data-done]');
   await page.click('nav [data-tab=contacts]');
 
+  step('17b status select, booking with a time');
+  await page.click('[data-filter=todo]');
+  const row1 = rows.filter({ hasText: seed[1].title });
+  const before = (await store()).contacts[1];
+  await row1.locator('select').selectOption('messaged');
+  assert(await page.evaluate(() => document.getElementById('sheet-host').hidden), 'select opens no sheet');
+  const after = (await store()).contacts[1];
+  assert(before.status === 'new' && after.status === 'messaged' && after.updatedAt !== before.updatedAt, 'select changed status and updatedAt');
+  assert(await page.evaluate((id) => document.activeElement?.dataset.status === id, seed[1].id), 'focus back on the row select');
+  await row1.locator('.act').click();
+  await page.fill('#sheet #book-at', '2026-12-10T10:30');
+  await page.click('#sheet [data-save]');
+  await closed();
+  await page.click('[data-filter=booked]');
+  const pill = (await rows.filter({ hasText: seed[1].title }).locator('.st').textContent()).trim();
+  assert(pill.includes('،') && pill.includes('۱۰:۳۰') && !/\d/.test(pill), 'booked pill with Persian time: ' + pill);
+  await rows.filter({ hasText: seed[1].title }).locator('select').selectOption('new');
+  assert((await rows.count()) === 0 && (await page.evaluate(() => document.activeElement?.dataset.filter)) === 'booked', 'focus on chip when the row leaves');
+
   step('18 add, autosave, delete');
   await page.click('[data-add]');
   await page.waitForSelector('#sheet [data-f="contact.title"]');
@@ -374,7 +393,8 @@ try {
   const iso = await page.evaluate(() => new Date('2026-12-10T10:30').toISOString());
   assert(m.title === 'تست دستی' && m.source === 'manual' && m.priority === 'B' && m.bookedAt === iso && m.id.startsWith('m-'), 'manual contact stored');
   assert((await store()).contacts.length === seed.length + 1, 'one manual contact');
-  await page.click('[data-filter=todo]');
+  // the filter was «قرار»: closing the sheet must switch to «کارها» so the new row shows
+  assert((await page.getAttribute('[data-filter=todo]', 'aria-pressed')) === 'true', 'filter switched to todo');
   assert((await first.locator('h3').textContent()).trim() === 'تست دستی', 'manual row on top');
   await rows.nth(1).locator('[data-edit]').click();
   await page.waitForSelector('#sheet [data-f="contact.title"]');

@@ -520,7 +520,7 @@ function renderContacts(root) {
     if (!c) return;
     if (b.dataset.act === 'copy') openCopySheet(c);
     else if (b.dataset.act === 'book') openBookSheet(c);
-    else if (b.dataset.act === 'view') openPast(latestDoneFor(c.id).id);
+    else if (b.dataset.act === 'view') { const d = latestDoneFor(c.id); if (d) openPast(d.id); }
     else { await beginFor(c.id); refreshContacts(); }
   };
   root.onchange = (e) => {
@@ -529,6 +529,8 @@ function renderContacts(root) {
     if (!c) return;
     setStatus(c, sel.value);
     render();
+    // keep keyboard focus: the row's select, or the active chip if the row left the filter
+    (root.querySelector(`[data-status="${CSS.escape(c.id)}"]`) || root.querySelector(`[data-filter="${view.filter}"]`)).focus({ preventScroll: true });
   };
 }
 renderers.contacts = renderContacts;
@@ -582,7 +584,15 @@ function openContactSheet(c) {
     <label class="field">زمان قرار<input data-f="contact.bookedAt" type="datetime-local" dir="ltr" value="${esc(toLocalInput(c.bookedAt))}"></label>
     <label class="field">یادداشت<textarea data-f="contact.note" autocomplete="off">\n${esc(c.note)}</textarea></label>
     <div class="actions">${c.source === 'manual' ? `<button type="button" class="danger" id="c-del" data-del${inState ? '' : ' hidden'}>حذف مخاطب</button>` : ''}<button type="button" data-close>بستن</button></div>`,
-  { onClose: () => { view.contact = null; refreshContacts(); } });
+  { onClose: () => {
+    view.contact = null;
+    // a just-created contact must be visible when the list returns
+    const allowed = FILTER_STATUS[view.filter];
+    if (!inState && state.contacts.includes(c) && allowed && !allowed.includes(c.status)) {
+      view.filter = FILTER_STATUS.todo.includes(c.status) ? 'todo' : 'more';
+    }
+    refreshContacts();
+  } });
   $('sheet').onclick = async (e) => {
     if (!e.target.closest('[data-del]')) return;
     const pick = await ask('حذف مخاطب؟', 'برای همیشه پاک می‌شود. مصاحبه‌هایش می‌ماند.', [{ id: 'delete', label: 'حذف', kind: 'danger' }]);
@@ -602,7 +612,7 @@ function resolveField(path) {
     const c = view.contact;
     if (!c || !CONTACT_KEYS.includes(key)) return null;
     return {
-      obj: c, key, num: false, parse: key === 'bookedAt' ? fromLocalInput : null,
+      obj: c, key, num: false, patch: false, parse: key === 'bookedAt' ? fromLocalInput : null,
       touch: () => {
         c.updatedAt = nowIso();
         if (!state.contacts.includes(c)) { // first input of a new contact: create it now, not on open
@@ -655,7 +665,7 @@ const onField = (e) => {
   t.obj[t.key] = value;
   t.touch();
   save();
-  if (!path.startsWith('contact.')) patchDependents(path, el, value); // the list re-renders when the sheet closes
+  if (t.patch !== false) patchDependents(path, el, value); // contacts: the list re-renders when the sheet closes
 };
 // input covers typing; change covers browsers that fire only change for radios or date pickers
 document.addEventListener('input', onField);
