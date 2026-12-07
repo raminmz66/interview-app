@@ -561,7 +561,7 @@ function renderSummary(root) {
     : `<p class="verdict no">${STOP}</p>`;
   const card5 = `<div class="row">${t.done < 5
     ? `<div class="big">${toFa(t.done)} از ۵ مصاحبه</div>`
-    : `<div class="tally" aria-hidden="true">${done.map((iv) => (isHit(iv) ? `<i class="y">${CHECK}</i>` : '<i></i>')).join('')}</div>${verdict5}`}
+    : `<div class="tally" role="img" aria-label="${toFa(t.hits)} از ${toFa(t.done)}">${done.map((iv) => (isHit(iv) ? `<i class="y">${CHECK}</i>` : '<i></i>')).join('')}</div>${verdict5}`}
     <p class="help">${RULE_AFTER_5}</p></div>`;
   const card10 = t.pass10 === null ? '' : `<div class="row" id="tally10">${t.pass10
     ? `<p class="verdict ok">دمو بساز: ${toFa(t.strong)} نفر درد قوی و ${toFa(t.pilotYes)} نفر پایلوت بله گفتند</p>`
@@ -570,13 +570,13 @@ function renderSummary(root) {
   const warn = t.missingRating ? `<p class="banner" id="warn-rating">${toFa(t.missingRating)} مصاحبه شدت درد ندارد. بدون آن، درد واقعی حساب نمی‌شود.</p>` : '';
   const bk = state.meta.lastBackupAt;
   const lastEnd = done.reduce((m, i) => (i.endedAt && i.endedAt > m ? i.endedAt : m), '');
-  const stale = !bk || bk < lastEnd;
+  const stale = done.length > 0 && (!bk || bk < lastEnd);
   const stamp = `<p id="backup-stamp" class="${stale ? 'stamp' : 'help'} bk">${bk ? `آخرین پشتیبان: ${daysAgoText(bk, Date.now())}` : 'هنوز پشتیبان نگرفته‌ای'}</p>`;
   const list = [...state.interviews].sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0));
   root.innerHTML = `<div class="top"><h1>خلاصه</h1></div>
     ${card5}${card10}${warn}${stamp}
     <div id="summary-actions"></div>
-    <h2 class="sec">مصاحبه‌ها</h2>
+    <h2 class="sec" tabindex="-1">مصاحبه‌ها</h2>
     ${list.map(ivRow).join('')}
     <footer class="foot">
       <p>ذخیره‌ی ماندگار: ${PERSIST_TEXT[state.meta.persisted] ?? 'پشتیبانی نمی‌شود'}</p>
@@ -589,7 +589,7 @@ function renderSummary(root) {
     if (open) { openPast(open.dataset.open); return; }
     if (e.target.closest('[data-resume]')) { view.editingId = null; go('interview'); return; }
     const del = e.target.closest('[data-del]');
-    if (del) { if (await deleteInterview(del.dataset.del)) render(); return; }
+    if (del) { if (await deleteInterview(del.dataset.del)) { render(); root.querySelector('h2').focus({ preventScroll: true }); } return; }
     if (e.target.closest('[data-guide]')) showOnboarding();
   };
 }
@@ -752,6 +752,7 @@ const isIos = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.p
 const isInstalled = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
 export function showOnboarding() {
+  const firstRun = !state.meta.onboarded;
   $('onboard')?.remove();
   const el = document.createElement('div');
   el.id = 'onboard';
@@ -792,7 +793,7 @@ export function showOnboarding() {
     save();
     el.remove();
     document.querySelectorAll('main,nav').forEach((n) => { n.inert = false; });
-    go('interview');
+    go(firstRun ? 'interview' : view.tab);
   });
 }
 

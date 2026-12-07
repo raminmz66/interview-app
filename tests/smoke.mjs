@@ -414,7 +414,7 @@ try {
   await page.click('#tab-contacts [data-all]');
   assert((await page.getAttribute('[data-filter=more]', 'aria-pressed')) === 'true' && (await rows.count()) === seed.length, 'show all switches to بیشتر');
 
-  step('21 summary tab');
+  step('20 summary tab');
   const orig = await page.evaluate(() => localStorage['interview-app-v1']);
   // specs: [status, pain_rating, pilot_interest]; interview i started (n - i) * 3 days ago, newest last
   const seedState = (specs, meta = {}) => page.evaluate(async ({ specs, meta }) => {
@@ -462,6 +462,7 @@ try {
   await off.locator('[data-del]').click();
   await page.click('#sheet [data-ask=delete]');
   await page.waitForFunction(() => !document.querySelector('#tab-summary [data-iv=t2]'));
+  assert(await page.evaluate(() => document.activeElement?.tagName === 'H2'), 'focus on list heading after delete');
   assert((await sum.locator('[data-iv]').count()) === 3 && (await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).interviews.length)) === 3, 'abandoned deleted');
   await sum.locator('[data-iv=t1] [data-open]').click();
   await page.waitForSelector('#tab-interview .banner');
@@ -474,6 +475,8 @@ try {
   await seedState([['done', 'strong'], ['done', 'medium'], ['done', 'weak'], ['done', 'strong'], ['done', 'weak']], { lastBackupAt: new Date().toISOString() });
   await openSummary();
   assert((await sum.locator('.tally i').count()) === 5 && (await sum.locator('.tally i.y').count()) === 3, '5 boxes, 3 filled');
+  assert((await sum.locator('.tally').getAttribute('aria-label')) === '۳ از ۵' && (await sum.locator('.tally').getAttribute('role')) === 'img', 'tally announces count');
+  await sum.locator('.tally').screenshot({ path: '/home/ramin/.claude/jobs/c8013be2/tmp/tally5.png' });
   assert((await sum.locator('.verdict').first().textContent()).trim() === 'ادامه بده: ۳ نفر از ۵ نفر درد واقعی گفتند', 'verdict continue');
   assert((await sum.locator('#warn-rating').count()) === 0, 'no warning when all rated');
   assert(!(await sum.locator('#backup-stamp').getAttribute('class')).includes('stamp') && (await sum.locator('#backup-stamp').textContent()).trim() === 'آخرین پشتیبان: امروز', 'fresh backup not red');
@@ -496,16 +499,31 @@ try {
   await openSummary();
   const foot = await sum.locator('.foot').textContent();
   assert(foot.includes('ذخیره‌ی ماندگار: فعال') && foot.includes('v1') && (await sum.locator('#offline-status').count()) === 1, 'footer text');
-  assert((await sum.locator('#backup-stamp').getAttribute('class')).includes('stamp'), 'no backup red even with no interviews (brief)');
+  assert(!(await sum.locator('#backup-stamp').getAttribute('class')).includes('stamp') && (await sum.locator('#backup-stamp').textContent()).trim() === 'هنوز پشتیبان نگرفته‌ای', 'no red stamp with nothing to back up');
+  await seedState([], { persisted: false });
+  await openSummary();
+  assert((await sum.locator('.foot').textContent()).includes('ذخیره‌ی ماندگار: فعال نشد'), 'footer persisted false');
+  await seedState([], { persisted: null });
+  await openSummary();
+  assert((await sum.locator('.foot').textContent()).includes('پشتیبانی نمی‌شود'), 'footer persisted null');
+  await seedState([['done', 'strong']], { lastBackupAt: new Date(Date.now() - 10 * 86400000).toISOString() });
+  await openSummary();
+  assert((await sum.locator('#backup-stamp').textContent()).trim() === 'آخرین پشتیبان: ۱۰ روز پیش', 'backup N days old in Persian digits');
+  await seedState([['done', 'strong']], { lastBackupAt: null });
+  await openSummary();
+  assert((await sum.locator('#backup-stamp').getAttribute('class')).includes('stamp'), 'no backup with a done interview is red');
+  assert((await sum.locator('h2').evaluate((h) => h.tabIndex)) === -1, 'list heading focusable');
+  // guide reopened by an onboarded user returns to the same tab
   await sum.locator('[data-guide]').click();
   await page.waitForSelector('#onboard h1');
   await page.click('#onboard-start');
   await page.waitForSelector('#onboard', { state: 'detached' });
+  assert((await page.getAttribute('nav [data-tab=summary]', 'aria-current')) === 'page', 'guide returns to summary');
   await page.evaluate((o) => { localStorage['interview-app-v1'] = o; }, orig);
   await page.reload();
   await page.waitForSelector('nav [data-tab=summary]');
 
-  step('22 no errors');
+  step('21 no errors');
   assert(errors.length === 0, errors.join('\n'));
 } catch (e) {
   failed = e;

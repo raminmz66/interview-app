@@ -157,8 +157,9 @@ details p{margin:0 0 10px;font-size:15px}
 @media (prefers-reduced-motion:reduce){.sheet,#toast span{animation:none}.facts-strip svg{transition:none}}
 
 /* summary tab */
-.tally{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr))}
+.tally{display:grid;grid-template-columns:repeat(auto-fit,minmax(44px,1fr))}
 .tally svg{width:20px;height:20px}
+.sec[tabindex]:focus{outline:0}
 .verdict{font-size:18px;font-weight:700;line-height:1.5;margin:8px 0 0}
 .verdict.ok{color:var(--grn)}
 .verdict.no{color:var(--red)}
