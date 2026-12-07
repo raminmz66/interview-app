@@ -30,6 +30,8 @@ function paintSave() {
     el.textContent = text;
     el.classList.toggle('err', saveError);
   });
+  // success text is not announced; only the error goes to a live region
+  $('save-alert').textContent = saveError ? text : '';
 }
 
 export function save() {
@@ -76,6 +78,8 @@ export function go(tab) {
 /* ---------- sheets ---------- */
 
 let sheetOpen = false;
+let closing = false;
+let inertBefore = new Set();
 let sheetOnClose = null;
 let closeWaiters = [];
 let returnFocus = null;
@@ -95,10 +99,20 @@ export function openSheet(html, { onClose } = {}) {
     returnFocus = document.activeElement;
     history.pushState({ sheet: 1 }, '');
     host.hidden = false;
+    inertBefore = new Set([...document.querySelectorAll(BEHIND)].filter((el) => el.inert));
     document.querySelectorAll(BEHIND).forEach((el) => { el.inert = true; });
   }
   sheet.onclick = null;
   sheet.innerHTML = html;
+  const title = sheet.querySelector('h2');
+  if (title) {
+    title.id = 'sheet-title';
+    sheet.setAttribute('aria-labelledby', 'sheet-title');
+    sheet.removeAttribute('aria-label');
+  } else {
+    sheet.removeAttribute('aria-labelledby');
+    sheet.setAttribute('aria-label', 'پنجره');
+  }
   sheet.scrollTop = 0;
   sheet.focus({ preventScroll: true });
   fitSheet();
@@ -108,6 +122,8 @@ export function closeSheet() {
   if (!sheetOpen) return Promise.resolve();
   return new Promise((resolve) => {
     closeWaiters.push(resolve);
+    if (closing) return; // back already requested; a second back() would leave the app
+    closing = true;
     history.back();
   });
 }
@@ -117,11 +133,12 @@ function onPopState() {
   const cb = sheetOnClose;
   const waiters = closeWaiters;
   sheetOpen = false;
+  closing = false;
   sheetOnClose = null;
   closeWaiters = [];
   $('sheet-host').hidden = true;
   $('sheet').innerHTML = '';
-  document.querySelectorAll(BEHIND).forEach((el) => { el.inert = false; });
+  document.querySelectorAll(BEHIND).forEach((el) => { el.inert = inertBefore.has(el); });
   if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
   returnFocus = null;
   cb?.();
@@ -274,6 +291,7 @@ function boot() {
   try { raw = localStorage.getItem(KEY); } catch { /* blocked storage: first save reports it */ }
   const parsed = parseState(raw, SEED, new Date().toISOString());
   state = parsed.state;
+  if (history.state?.sheet) history.replaceState(null, ''); // reload left a stale sheet entry
   go('interview');
   if (parsed.error === 'corrupt') {
     let kept = false;

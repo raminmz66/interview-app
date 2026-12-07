@@ -71,12 +71,11 @@ try {
   assert((await page.locator('nav [aria-current]').count()) === 1, 'one aria-current');
 
   step('5 sheets: ask, back, swap, copy fallback');
-  const h0 = await page.evaluate(() => history.length);
   const opened = () => page.evaluate(() => !document.getElementById('sheet-host').hidden);
   // choose
   await page.evaluate(async () => { const m = await import('./app.js'); window.__r = m.ask('عنوان', 'متن', [{ id: 'yes', label: 'بله', kind: 'pri' }]); });
   assert(await opened(), 'ask opens sheet');
-  assert((await page.evaluate(() => history.length)) === h0 + 1, 'one history entry');
+  assert(await page.evaluate(() => history.state && history.state.sheet === 1), 'sheet history entry');
   await page.click('#sheet [data-ask=yes]');
   assert((await page.evaluate(() => window.__r)) === 'yes', 'ask resolves id');
   assert(!(await opened()), 'sheet closed after choose');
@@ -89,7 +88,22 @@ try {
   await page.evaluate(async () => { const m = await import('./app.js'); window.__r = m.ask('عنوان', 'متن', [{ id: 'yes', label: 'بله' }]); });
   await page.click('#sheet [data-close]');
   assert((await page.evaluate(() => window.__r)) === null, 'cancel resolves null');
-  assert((await page.evaluate(() => history.length)) <= h0 + 1, 'history not growing');
+  assert(!(await page.evaluate(() => history.state && history.state.sheet)), 'cancel consumed the sheet entry');
+  // double tap on cancel must not leave the app
+  const url0 = page.url();
+  await page.evaluate(async () => { const m = await import('./app.js'); window.__r = m.ask('عنوان', 'متن', [{ id: 'yes', label: 'بله' }]); });
+  await page.dblclick('#sheet [data-close]');
+  assert((await page.evaluate(() => window.__r)) === null, 'dblclick cancel resolves null');
+  assert(page.url() === url0, 'dblclick cancel stays on page ' + page.url());
+  await page.evaluate(async () => { const m = await import('./app.js'); m.openSheet('<h2>t</h2>'); m.closeSheet(); m.closeSheet(); });
+  await page.waitForFunction(() => document.getElementById('sheet-host').hidden);
+  assert(page.url() === url0, 'double closeSheet stays on page');
+  // dialog has an accessible name; inert restored
+  await page.evaluate(async () => { (await import('./app.js')).openSheet('<h2>نام</h2>'); });
+  assert((await page.getAttribute('#sheet', 'aria-labelledby')) === 'sheet-title', 'dialog labelled');
+  assert(await page.evaluate(() => document.getElementById('main').inert), 'main inert while open');
+  await page.goBack();
+  assert(!(await page.evaluate(() => document.getElementById('main').inert)), 'main not inert after close');
   // swap keeps one entry, second ask right after first resolves
   const swapped = await page.evaluate(async () => {
     const m = await import('./app.js');

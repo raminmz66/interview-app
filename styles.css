@@ -55,6 +55,8 @@ summary{min-height:52px;display:flex;align-items:center;justify-content:space-be
 .saveline:empty{display:none}
 .saveline.err{color:var(--red);font-weight:600}
 
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
 /* tab bar */
 .tabs{display:flex;background:var(--card);border-top:1.5px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
 .tabs button{flex:1;min-height:64px;display:grid;place-items:center;align-content:center;gap:0;border:0;border-radius:0;background:transparent;font-size:14px;font-weight:400;color:var(--ink2);padding:0}
