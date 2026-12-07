@@ -63,10 +63,13 @@ export function newState(seed, nowIso) {
   };
 }
 
-// Returns the state, or null when the shape is not a v1 state. Reason says which check failed.
+const isObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+
+// Returns null when o is a valid v1 state, else the failed reason: 'version' or 'shape'.
 function check(o) {
   if (o === null || typeof o !== 'object' || Array.isArray(o) || o.v !== 1) return 'version';
   if (!Array.isArray(o.contacts) || !Array.isArray(o.interviews)) return 'shape';
+  if (!o.contacts.every(isObj) || !o.interviews.every((iv) => isObj(iv) && isObj(iv.facts) && isObj(iv.notes))) return 'shape';
   return null;
 }
 

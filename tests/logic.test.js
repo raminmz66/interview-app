@@ -9,10 +9,10 @@ import {
 } from '../logic.js';
 
 const NOW = '2026-12-07T08:00:00.000Z';
-const mk = (status, facts = {}, extra = {}) => ({
-  ...newInterview({ id: 'x', contactId: null, channel: 'divar', now: new Date(2026, 11, 7, 10) }),
-  status, ...extra, facts: { ...newInterview({ id: 'x', contactId: null, channel: 'divar', now: new Date() }).facts, ...facts },
-});
+const mk = (status, facts = {}, extra = {}) => {
+  const base = newInterview({ id: 'x', contactId: null, channel: 'divar', now: new Date(2026, 11, 7, 10) });
+  return { ...base, status, ...extra, facts: { ...base.facts, ...facts } };
+};
 
 test('normalizeDigits', () => {
   assert.equal(normalizeDigits('۸۰۰٬۰۰۰'), '800000');
@@ -46,6 +46,7 @@ test('localDate uses local day, not UTC day', () => {
 
 test('faDate', () => {
   assert.equal(faDate('2026-12-07T08:00:00Z'), '۱۶ آذر ۱۴۰۵');
+  assert.equal(faDate('2026-12-07'), '۱۶ آذر ۱۴۰۵');
 });
 
 test('daysAgoText', () => {
@@ -54,6 +55,8 @@ test('daysAgoText', () => {
   assert.equal(daysAgoText(new Date(2026, 11, 7, 0, 5).toISOString(), now), 'امروز');
   assert.equal(daysAgoText(new Date(2026, 11, 6, 23, 59).toISOString(), now), 'دیروز');
   assert.equal(daysAgoText(new Date(2026, 11, 4, 9).toISOString(), now), '۳ روز پیش');
+  const early = new Date(2026, 11, 7, 1).getTime();
+  assert.equal(daysAgoText(new Date(2026, 11, 6, 23).toISOString(), early), 'دیروز');
 });
 
 test('clockText', () => {
@@ -96,10 +99,19 @@ test('validateBackup', () => {
   assert.deepEqual(validateBackup('x'), { ok: false, reason: 'json' });
   assert.deepEqual(validateBackup('{"v":2,"contacts":[],"interviews":[]}'), { ok: false, reason: 'version' });
   assert.deepEqual(validateBackup('{"v":1,"contacts":[]}'), { ok: false, reason: 'shape' });
-  const r = validateBackup('{"v":1,"contacts":[{"id":"a"},{"id":"b"}],"interviews":[{}]}');
+  const r = validateBackup('{"v":1,"contacts":[{"id":"a"},{"id":"b"}],"interviews":[{"facts":{},"notes":{}}]}');
   assert.equal(r.ok, true);
   assert.deepEqual(r.counts, { contacts: 2, interviews: 1 });
   assert.equal(r.state.meta.lastBackupAt, null);
+  const iv = '{"facts":{},"notes":{}}';
+  assert.equal(validateBackup(`{"v":1,"contacts":[],"interviews":[${iv}]}`).ok, true);
+  for (const bad of [
+    '{"v":1,"contacts":[],"interviews":[{}]}',
+    '{"v":1,"contacts":[],"interviews":[null]}',
+    '{"v":1,"contacts":[5],"interviews":[]}',
+    '{"v":1,"contacts":[[]],"interviews":[]}',
+  ]) assert.deepEqual(validateBackup(bad), { ok: false, reason: 'shape' }, bad);
+  assert.equal(parseState('{"v":1,"contacts":[],"interviews":[{}]}', SEED, NOW).error, 'corrupt');
 });
 
 test('newInterview', () => {
@@ -178,6 +190,17 @@ test('buildCsv', () => {
   assert.ok(lines[2].includes(',الف,'));
   assert.ok(lines[2].includes(',maybe,'));
   assert.ok(lines[2].includes('"حسابدار, آزمون",https://divar.ir/v/1'));
+  // pin columns on a row with no commas or quotes
+  const plain = mk('done', { name: 'ج', pain_rating: 'weak', pilot_interest: 'yes' });
+  plain.notes.q2 = 'x\ry';
+  const row = buildCsv({ contacts: [], interviews: [plain] }).slice(1).split('\r\n')[1];
+  assert.ok(row.includes('"x\ry"'));
+  const cols = row.replace('"x\ry"', 'Q').split(',');
+  assert.equal(cols.length, CSV_HEADERS.length);
+  assert.equal(cols[CSV_HEADERS.indexOf('pain_rating')], 'weak');
+  assert.equal(cols[CSV_HEADERS.indexOf('pilot_interest(yes/no/maybe)')], 'yes');
+  assert.equal(cols[CSV_HEADERS.indexOf('q2_note')], 'Q');
+  assert.equal(cols[CSV_HEADERS.indexOf('contact_title')], '');
 });
 
 test('csvName', () => {
