@@ -378,6 +378,7 @@ const ivTitle = (iv, contact) => contact?.title || iv.facts.name?.trim() || 'ب�
 const timerText = (iv) =>
   `${clockText((iv.endedAt ? Date.parse(iv.endedAt) : Date.now()) - Date.parse(iv.startedAt))} از ۰۵:۰۰`;
 
+const progress = (iv) => `${toFa(shortFilled(iv))} از ${toFa(SHORT.length)}`;
 const isOver = (iv) => Date.now() - Date.parse(iv.startedAt) >= 5 * 60000;
 const isLate = (iv) => Date.now() - Date.parse(iv.startedAt) >= 20 * 60000;
 
@@ -433,12 +434,12 @@ function renderInterview(root) {
   const strip = factsLine(iv);
   const past = view.editingId === iv.id;
   const rows = (list) => list.map((n) => rowHtml(QUESTIONS.find((q) => q.n === n), iv)).join('');
-  const more = GROUPS.map((g) => ({ g, ns: ORDER.filter((n) => !SHORT.includes(n) && QUESTIONS.find((q) => q.n === n).group === g.id) }))
+  const more = GROUPS.map((g) => ({ g, ns: QUESTIONS.filter((q) => q.group === g.id && !SHORT.includes(q.n)).map((q) => q.n) }))
     .filter(({ ns }) => ns.length)
     .map(({ g, ns }) => `<h2 class="sec">${toFa(g.id)}. ${esc(g.title)}</h2>${rows(ns)}`).join('');
-  const groups = `<h2 class="sec">۵ دقیقه‌ای <span class="cnt" id="short-progress">${toFa(shortFilled(iv))} از ۵</span></h2>${rows(SHORT)}
-    ${past ? '' : `<button type="button" class="dark" id="end-bottom" data-end${shortFilled(iv) === 5 ? '' : ' hidden'}>پایان</button>`}
-    <details id="more-qs"${moreHasNote(iv) ? ' open' : ''}><summary>اگه وقت داشت، ۱۳ سؤال${CHEV}</summary>${more}</details>`;
+  const groups = `<h2 class="sec">۵ دقیقه‌ای <span class="cnt" id="short-progress">${progress(iv)}</span></h2>${rows(SHORT)}
+    ${past ? '' : `<button type="button" class="dark" id="end-bottom" data-end${shortFilled(iv) < SHORT.length ? ' hidden' : ''}>پایان</button>`}
+    <details id="more-qs"${moreHasNote(iv) ? ' open' : ''}><summary>اگه وقت داشت، ${toFa(QUESTIONS.length - SHORT.length)} سؤال${CHEV}</summary>${more}</details>`;
   root.innerHTML = `<div class="top"><div><h1 id="iv-title" class="iv-title">${esc(ivTitle(iv, contact))}</h1>${past ? '' : `<div class="meta${isOver(iv) ? ' over' : ''}${isLate(iv) ? ' late' : ''}" id="timer">${timerText(iv)}</div>`}</div>
     <div class="acts">${past ? '<button type="button" class="dark" data-done>تمام</button>' : '<button type="button" class="danger" data-abandon>رها کردن</button><button type="button" class="dark" data-end>پایان</button>'}</div></div>
     ${past ? `<p class="banner">ویرایش مصاحبه‌ی ${esc(faDate(iv.startedAt))}</p>` : ''}
@@ -889,9 +890,9 @@ function patchDependents(path, source, value) {
     row.querySelector('.note1').textContent = firstLine(iv, n);
     row.querySelector('.hint').hidden = !hints.includes(n);
   });
-  $('short-progress').textContent = `${toFa(shortFilled(iv))} از ۵`;
+  $('short-progress').textContent = progress(iv);
   const end = $('end-bottom');
-  if (end) end.hidden = shortFilled(iv) < 5;
+  if (end) end.hidden = shortFilled(iv) < SHORT.length;
   // a note in one of the 13 opens the section; never close it here (respects a manual close)
   if (path.startsWith('notes.') && !SHORT.includes(+key.slice(1)) && value.trim()) $('more-qs').open = true;
 }

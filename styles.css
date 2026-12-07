@@ -54,8 +54,8 @@ details[open] summary svg{transform:rotate(180deg)}
 /* interview tab */
 .stack{display:flex;flex-direction:column;gap:10px;margin-top:14px}
 .top h1+.meta{margin-top:2px}
-#timer{font-weight:600;font-size:16px}
-#timer.over{background:var(--saft);color:var(--ink);border-radius:8px;padding:0 8px;width:fit-content}
+#timer{font-weight:600;font-size:16px;padding:0 8px;border-radius:8px;width:fit-content}
+#timer.over{background:var(--saft);color:var(--ink)}
 #timer.late{color:var(--red)}
 .sec .cnt{font-weight:400;color:var(--ink2)}
 #end-bottom{width:100%;margin-top:12px}

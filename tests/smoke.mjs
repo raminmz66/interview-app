@@ -650,6 +650,10 @@ try {
   await page.fill('#facts-form [data-f="facts.clients_count"]', '5');
   assert(!(await page.$eval('#more-qs', (d) => d.open)), 'a Q1 fact does not open the section');
   const backdate = (min) => page.evaluate(async (m) => { const a = await import('./app.js'); a.state.interviews[0].startedAt = new Date(Date.now() - m * 60000).toISOString(); a.save(); a.render(); }, min);
+  // the live tick crosses 5:00 without a re-render
+  await page.evaluate(async () => { const m = await import('./app.js'); m.state.interviews[0].startedAt = new Date(Date.now() - (5 * 60000 - 500)).toISOString(); });
+  await page.waitForTimeout(1500);
+  assert(((await page.getAttribute('#timer', 'class')) || '').includes('over'), 'tick adds over at 5:00');
   await backdate(6);
   const cls = async () => (await page.getAttribute('#timer', 'class')) || '';
   assert((await cls()).includes('over') && !(await cls()).includes('late'), 'timer over after 5:00, not late');
