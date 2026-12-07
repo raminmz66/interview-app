@@ -228,18 +228,28 @@ try {
   assert((await page.textContent('.q[data-n="3"] .note1')).trim() === 'تست یادداشت', 'note after reload');
 
   step('13 storage failure');
-  await page.evaluate(() => { Storage.prototype.setItem = () => { throw new Error('quota'); }; });
+  await page.evaluate(() => { window.__si = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new Error('quota'); }; });
   await page.click('.q[data-n="1"]');
+  assert(await page.locator('#save-bar').isHidden(), 'no error bar before a failed save');
   await page.fill('#sheet textarea', 'بدون ذخیره');
   assert((await page.textContent('#saveline')).includes('ذخیره نشد. همین حالا پشتیبان بگیر.'), 'save error line');
   assert((await page.inputValue('#sheet textarea')) === 'بدون ذخیره', 'text kept');
+  // the error bar shows above the open sheet and its backup button works from memory
+  assert(await page.locator('#save-bar').isVisible() && (await page.textContent('#save-bar')).includes('ذخیره نشد'), 'error bar visible over sheet');
+  assert(await page.evaluate(() => { const r = document.getElementById('save-bar').getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('#save-bar') !== null; }), 'error bar is the top layer');
+  assert(!(await page.evaluate(() => document.getElementById('sheet-host').hidden)), 'sheet still open under the bar');
+  const [memDl] = await Promise.all([page.waitForEvent('download'), page.click('#save-bar button')]);
+  assert(fs.readFileSync(await memDl.path(), 'utf8').includes('بدون ذخیره'), 'bar backup holds the unsaved text');
+  await page.evaluate(async () => { (await import('./app.js')).state.meta.lastBackupAt = null; Storage.prototype.setItem = window.__si; }); // the bar backup counts; later steps expect none
+  await page.fill('#sheet textarea', '');
+  assert(await page.locator('#save-bar').isHidden(), 'error bar hides after a good save');
   await page.goBack();
   await page.reload();
   await page.waitForSelector('.q[data-n="3"]');
 
   // finishing an interview that navigates to the summary offers a backup; dismiss it
   const dismissBackup = async () => {
-    await page.waitForSelector('#sheet [data-ask=backup]');
+    await page.waitForSelector('#sheet [data-bk]');
     await page.click('#sheet [data-close]');
     await page.waitForFunction(() => document.getElementById('sheet-host').hidden);
   };
@@ -251,9 +261,17 @@ try {
   assert(await page.locator('#timer').isVisible(), 'interview tab shown after reload');
   await page.click('[data-end]');
   assert((await page.textContent('#sheet')).includes('۵'), 'key list in finish sheet');
+  assert((await page.textContent('#sheet')).includes('شدت درد ثبت نشده') && (await page.locator('#sheet [data-ask=pain]').textContent()).trim() === 'ثبت شدت درد', 'finish sheet flags missing pain rating');
+  await page.click('#sheet [data-ask=pain]');
+  await page.waitForSelector('#sheet [data-f="facts.pain_rating"]');
+  assert((await page.textContent('#sheet h2')).includes('سؤال ۱۴'), 'pain option opens question 14');
+  await page.click('#sheet [data-close]');
+  await page.waitForFunction(() => document.getElementById('sheet-host').hidden);
+  assert((await page.locator('#timer').count()) === 1, 'interview still active after the pain detour');
+  await page.click('[data-end]');
   await page.click('#sheet [data-ask=finish]');
   await page.waitForFunction(() => document.querySelector('#tab-summary h1')?.textContent.trim() === 'خلاصه');
-  assert((await page.textContent('#sheet h2')).includes('پشتیبان بگیرم؟') && !(await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).meta.lastBackupAt)), 'backup prompt after finish');
+  assert((await page.textContent('#sheet h2')).includes('مصاحبه‌ی ۱ ثبت شد') && (await page.textContent('#sheet')).includes('پشتیبان بگیرم؟') && !(await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).meta.lastBackupAt)), 'backup prompt after finish');
   await dismissBackup();
   assert(!(await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).meta.lastBackupAt)), 'dismissed prompt makes no backup');
   assert((await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).interviews[0].status)) === 'done', 'stored done');
@@ -354,11 +372,12 @@ try {
   await page.click('nav [data-tab=contacts]');
   assert((await page.textContent('#tab-contacts h1')).trim() === 'مخاطبان', 'contacts h1');
   const chips = (await page.locator('#tab-contacts .chip').allTextContents()).map((t) => t.trim());
-  assert(chips.join('|') === 'کارها|قرار|انجام‌شده|بیشتر', 'chips: ' + chips);
+  assert(chips.join('|') === 'کارها|قرار|انجام‌شده|همه', 'chips: ' + chips);
   // the last seed contact was finished in step 13b, so it is not a todo
   const todo = (await store()).contacts.filter((c) => ['new', 'messaged'].includes(c.status)).length;
   assert((await rows.count()) === seed.length - 1 && todo === seed.length - 1, 'todo rows ' + (await rows.count()));
-  assert((await first.locator('h3').textContent()).trim() === seed[0].title, 'first row is divar-1');
+  assert((await first.locator('h2').textContent()).trim() === seed[0].title && (await first.locator('h3').count()) === 0, 'first row is divar-1, title is an h2');
+  assert((await first.locator('.st').getAttribute('aria-hidden')) === 'true', 'status pill hidden from readers');
   assert((await first.locator('[data-act=copy]').count()) === 1 && (await first.locator('a[target=_blank][rel=noopener][aria-label]').count()) === 1, 'copy action and divar link');
   assert((await first.locator('select option').count()) === 5, 'status select');
 
@@ -412,7 +431,10 @@ try {
   assert(before.status === 'new' && after.status === 'messaged' && after.updatedAt !== before.updatedAt, 'select changed status and updatedAt');
   assert(await page.evaluate((id) => document.activeElement?.dataset.status === id, seed[1].id), 'focus back on the row select');
   await row1.locator('.act').click();
+  assert((await page.locator('#sheet .rb').count()) === 1 && (await page.textContent('#sheet .rb')).trim() === '', 'book sheet readback empty at first');
   await page.fill('#sheet #book-at', '2026-12-10T10:30');
+  const bookRb = (await page.textContent('#sheet .rb')).trim();
+  assert(bookRb.includes('آذر') && bookRb.includes('۱۰:۳۰') && !/\d/.test(bookRb), 'book readback in Jalali: ' + bookRb);
   await page.click('#sheet [data-save]');
   await closed();
   await page.click('[data-filter=booked]');
@@ -425,7 +447,7 @@ try {
   await page.click('[data-add]');
   await page.waitForSelector('#sheet [data-f="contact.title"]');
   assert((await page.inputValue('#sheet [data-f="contact.title"]')) === '', 'empty edit sheet');
-  assert((await page.locator('#sheet [data-del]:visible').count()) === 0, 'no delete before first input');
+  assert((await page.locator('#sheet [data-del]:visible').count()) === 0 && (await page.locator('#sheet [data-start]:visible').count()) === 0, 'no delete or start before first input');
   await page.click('#sheet [data-close]');
   await closed();
   const n0 = (await store()).contacts.length;
@@ -434,6 +456,8 @@ try {
   await page.fill('#sheet [data-f="contact.title"]', 'تست دستی');
   await page.selectOption('#sheet [data-f="contact.priority"]', 'B');
   await page.fill('#sheet [data-f="contact.bookedAt"]', '2026-12-10T10:30');
+  assert((await page.textContent('#sheet .rb')).includes('۱۰:۳۰'), 'contact sheet readback');
+  assert((await page.locator('#sheet [data-start]:visible').count()) === 1, 'start button after first input');
   assert((await page.locator('#sheet [data-del]:visible').count()) === 1, 'delete button on manual contact');
   await page.click('#sheet [data-close]');
   await closed();
@@ -443,7 +467,7 @@ try {
   assert((await store()).contacts.length === seed.length + 1, 'one manual contact');
   // the filter was «قرار»: closing the sheet must switch to «کارها» so the new row shows
   assert((await page.getAttribute('[data-filter=todo]', 'aria-pressed')) === 'true', 'filter switched to todo');
-  assert((await first.locator('h3').textContent()).trim() === 'تست دستی', 'manual row on top');
+  assert((await first.locator('h2').textContent()).trim() === 'تست دستی', 'manual row on top');
   await rows.nth(1).locator('[data-edit]').click();
   await page.waitForSelector('#sheet [data-f="contact.title"]');
   assert((await page.locator('#sheet [data-del]').count()) === 0, 'seed row has no delete');
@@ -454,13 +478,13 @@ try {
   await page.click('#sheet [data-ask=delete]');
   await closed();
   assert((await store()).contacts.length === seed.length, 'manual contact deleted');
-  assert((await first.locator('h3').textContent()).trim() === seed[1].title, 'row gone');
+  assert((await first.locator('h2').textContent()).trim() === seed[1].title, 'row gone');
 
   step('19 empty filter');
   await page.click('[data-filter=booked]');
   assert((await rows.count()) === 0 && (await page.locator('#tab-contacts [data-all]').textContent()).trim() === 'نمایش همه', 'empty line and show all');
   await page.click('#tab-contacts [data-all]');
-  assert((await page.getAttribute('[data-filter=more]', 'aria-pressed')) === 'true' && (await rows.count()) === seed.length, 'show all switches to بیشتر');
+  assert((await page.getAttribute('[data-filter=more]', 'aria-pressed')) === 'true' && (await rows.count()) === seed.length, 'show all switches to همه');
 
   step('20 summary tab');
   const orig = await page.evaluate(() => localStorage['interview-app-v1']);
@@ -497,7 +521,7 @@ try {
   assert((await sum.locator('.verdict').count()) === 0 && (await sum.locator('.tally').count()) === 0, 'under 5: no verdict, no boxes');
   assert((await sum.locator('#warn-rating').textContent()).includes('۱ مصاحبه'), 'missing rating names the count');
   assert((await sum.locator('#backup-stamp').getAttribute('class')).includes('stamp') && (await sum.locator('#backup-stamp').textContent()).trim() === 'هنوز پشتیبان نگرفته‌ای', 'no backup is red');
-  assert((await sum.locator('#summary-actions').count()) === 1 && (await sum.locator('#summary-actions button').count()) === 4 && (await sum.locator('#summary-actions').textContent()).includes('۲ ردیف'), '#summary-actions has 4 buttons and the row count');
+  assert((await sum.locator('#summary-actions').count()) === 1 && (await sum.locator('#summary-actions button').count()) === 4 && (await sum.locator('#summary-actions').textContent()).includes('۲ مصاحبه در فایل'), '#summary-actions has 4 buttons and the row count');
   assert((await sum.locator('h2').textContent()).trim() === 'مصاحبه‌ها', 'list heading');
   const ids = await sum.locator('[data-iv]').evaluateAll((els) => els.map((e) => e.dataset.iv));
   assert(ids.join() === 't3,t2,t1,t0', 'newest first ' + ids);
@@ -546,7 +570,7 @@ try {
   await seedState([], { persisted: true });
   await openSummary();
   const foot = await sum.locator('.foot').textContent();
-  assert(foot.includes('ذخیره‌ی ماندگار: فعال') && foot.includes('v1') && (await sum.locator('#offline-status').count()) === 1, 'footer text');
+  assert(foot.includes('ذخیره‌ی ماندگار: فعال') && foot.includes('v۱') && (await sum.locator('#offline-status').count()) === 1, 'footer text');
   assert(!(await sum.locator('#backup-stamp').getAttribute('class')).includes('stamp') && (await sum.locator('#backup-stamp').textContent()).trim() === 'هنوز پشتیبان نگرفته‌ای', 'no red stamp with nothing to back up');
   await seedState([], { persisted: false });
   await openSummary();
@@ -571,6 +595,51 @@ try {
   await page.reload();
   await page.waitForSelector('nav [data-tab=summary]');
 
+  step('20c empty progress, walk-in name, pain flag, start from contact');
+  const emptyBig = async (n) => {
+    await seedState(Array.from({ length: n }, () => ['done', 'strong']), {});
+    await page.reload();
+    await page.waitForSelector('#tab-interview .big');
+    return (await page.textContent('#tab-interview .big')).trim();
+  };
+  assert((await emptyBig(4)) === '۴ از ۵' && (await emptyBig(5)) === '۵ از ۱۰' && (await emptyBig(12)) === '۱۲ مصاحبه', 'progress target 5, then 10, then plain count');
+  // walk-in title falls back to the typed name; timer turns red after 20 minutes
+  await seedState([], {});
+  await page.reload();
+  await page.waitForSelector('[data-walkin]');
+  await page.evaluate(async () => { (await import('./app.js')).startInterview(null, 'walkin'); });
+  await page.waitForSelector('#timer');
+  assert(!(await page.getAttribute('#timer', 'class'))?.includes('late'), 'timer not late at start');
+  await page.click('[data-toggle-facts]');
+  await page.fill('#facts-form [data-f="facts.name"]', 'آقای رضایی');
+  assert((await page.textContent('#tab-interview h1')).trim() === 'آقای رضایی', 'header shows the typed name');
+  await page.evaluate(async () => { const m = await import('./app.js'); m.state.interviews[0].startedAt = new Date(Date.now() - 21 * 60000).toISOString(); m.save(); m.render(); });
+  assert((await page.getAttribute('#timer', 'class')).includes('late'), 'timer late after 20:00');
+  // with a rating the finish sheet has no pain warning
+  await page.check('#facts-form [data-f="facts.pain_rating"][value="strong"]');
+  await page.click('[data-end]');
+  assert(!(await page.textContent('#sheet')).includes('شدت درد ثبت نشده') && (await page.locator('#sheet [data-ask=pain]').count()) === 0, 'no pain flag when rated');
+  await page.click('#sheet [data-ask=finish]');
+  await page.waitForSelector('#tab-summary:not([hidden]) h1');
+  await dismissBackup();
+  assert((await page.textContent('#tab-summary [data-iv] h3')).trim() === 'آقای رضایی', 'summary row shows the typed name');
+  // start from any contact, here a declined one
+  await page.evaluate(async () => { const m = await import('./app.js'); m.state.contacts[2].status = 'declined'; m.save(); });
+  await page.click('nav [data-tab=contacts]');
+  await page.click('[data-filter=more]');
+  await rows.nth(2).locator('[data-edit]').click();
+  await page.waitForSelector('#sheet [data-start]');
+  await page.click('#sheet [data-start]');
+  await page.waitForSelector('#timer');
+  const startedFor = (await store()).interviews.at(-1);
+  assert(startedFor.contactId === seed[2].id && startedFor.status === 'active', 'interview started for the declined contact');
+  await page.click('[data-abandon]');
+  await page.click('#sheet [data-ask=abandon]');
+  await page.waitForSelector('[data-walkin]');
+  await page.evaluate((o) => { localStorage['interview-app-v1'] = o; }, orig);
+  await page.reload();
+  await page.waitForSelector('nav [data-tab=summary]');
+
   step('20b export, backup, restore');
   const lsRaw = () => page.evaluate(() => localStorage['interview-app-v1']);
   const toastText = () => page.evaluate(() => document.getElementById('toast').textContent);
@@ -584,6 +653,7 @@ try {
   await page.waitForFunction(() => JSON.parse(localStorage['interview-app-v1']).meta.lastCsvAt);
   const [bkDl] = await Promise.all([page.waitForEvent('download'), sum.locator('[data-backup]').click()]);
   assert(/^interview-backup-\d{4}-\d{2}-\d{2}\.json$/.test(bkDl.suggestedFilename()), 'backup name');
+  assert((await toastText()).includes(bkDl.suggestedFilename()) && (await toastText()).includes('دانلود شد'), 'download toast names the file');
   const bkText = fs.readFileSync(await bkDl.path(), 'utf8');
   assert(JSON.parse(bkText).v === 1, 'backup json v1');
   await page.waitForFunction(() => JSON.parse(localStorage['interview-app-v1']).meta.lastBackupAt);
@@ -638,9 +708,11 @@ try {
   assert(JSON.parse(await lsRaw()).contacts.some((c) => c.id === 'm-x'), 'save failure keeps stored state');
   await page.evaluate(() => { Storage.prototype.setItem = window.__setItem; });
   // good restore
+  await page.evaluate(async () => { (await import('./app.js')).startInterview(null, 'walkin'); });
   await page.setInputFiles('#restore-file', good);
   await page.waitForSelector('#sheet [data-ask=go]');
   const sheetText = await page.textContent('#sheet');
+  assert(sheetText.includes('فایل پشتیبان:') && sheetText.includes('مصاحبه‌ی در حال انجام هم جایگزین می‌شود'), 'confirm shows file date and the active interview ' + sheetText);
   assert(sheetText.includes(`${seed.length}`.replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]) + ' مخاطب') && sheetText.includes('۲ مصاحبه'), 'confirm shows counts ' + sheetText);
   await page.click('#sheet [data-ask=go]');
   await closed();
@@ -665,7 +737,18 @@ try {
   await page.click('[data-end]');
   await page.click('#sheet [data-ask=finish]');
   await page.waitForSelector('#tab-summary:not([hidden]) h1');
-  await dismissBackup();
+  // the backup button shares inside its own tap: the sheet is still open when share runs
+  await page.evaluate(() => {
+    window.__shareOpen = null;
+    navigator.canShare = () => true;
+    navigator.share = () => { window.__shareOpen = !document.getElementById('sheet-host').hidden; return Promise.resolve(); };
+  });
+  await page.waitForSelector('#sheet [data-bk]');
+  await page.click('#sheet [data-bk]');
+  await closed();
+  assert((await page.evaluate(() => window.__shareOpen)) === true, 'share starts inside the click, before the sheet closes');
+  await page.waitForFunction(() => JSON.parse(localStorage['interview-app-v1']).meta.lastBackupAt !== '2099-01-01T00:00:00.000Z');
+  await page.evaluate(() => { delete navigator.canShare; delete navigator.share; });
 
   step('21 sw ASSETS match shipped files');
   {

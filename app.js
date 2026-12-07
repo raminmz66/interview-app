@@ -32,6 +32,7 @@ function paintSave() {
   $('saveline').classList.toggle('err', saveError);
   // success text is not announced; only the error goes to a live region
   $('save-alert').textContent = saveError ? text : '';
+  $('save-bar').hidden = !saveError;
 }
 
 export function save() {
@@ -102,6 +103,7 @@ export function openSheet(html, { onClose } = {}) {
     document.querySelectorAll(BEHIND).forEach((el) => { el.inert = true; });
   }
   sheet.onclick = null;
+  sheet.oninput = null;
   sheet.innerHTML = html;
   const title = sheet.querySelector('h2');
   if (title) {
@@ -148,7 +150,10 @@ window.addEventListener('popstate', onPopState);
 function fitSheet() {
   const vv = window.visualViewport;
   if (!vv) return;
-  $('sheet').style.bottom = `${Math.max(0, window.innerHeight - vv.height - vv.offsetTop)}px`;
+  const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+  $('sheet').style.bottom = `${kb}px`;
+  // keyboard up: keep the whole sheet inside the visible area, it scrolls inside
+  $('sheet').style.maxHeight = kb > 0 ? `${Math.round(vv.height * 0.92)}px` : '';
 }
 window.visualViewport?.addEventListener('resize', fitSheet);
 window.visualViewport?.addEventListener('scroll', fitSheet);
@@ -223,6 +228,7 @@ export async function copyText(text) {
 /* ---------- interview tab ---------- */
 
 const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
 let factsOpen = false;
 let timerId = 0;
 let sheetN = 0;
@@ -246,8 +252,19 @@ const toSummary = () => { view.editingId = null; go('summary'); };
 
 export async function finishInterview(iv, { skipNav = false } = {}) {
   const empty = emptyKeys(iv);
-  const body = empty.length ? `سؤال‌های کلیدی بی‌جواب: ${empty.map(toFa).join('، ')}` : 'همه‌ی سؤال‌های کلیدی جواب دارند';
-  if ((await ask('پایان مصاحبه؟', body, [{ id: 'finish', label: 'پایان', kind: 'pri' }])) !== 'finish') return false;
+  let body = empty.length ? `سؤال‌های کلیدی بی‌جواب: ${empty.map(toFa).join('، ')}` : 'همه‌ی سؤال‌های کلیدی جواب دارند';
+  const noPain = !iv.facts.pain_rating;
+  if (noPain) body += '\nشدت درد ثبت نشده؛ بدون آن این مصاحبه در شمارش حساب نمی‌شود.';
+  const pick = await ask('پایان مصاحبه؟', body, [
+    ...(noPain ? [{ id: 'pain', label: 'ثبت شدت درد', kind: 'pri' }] : []),
+    { id: 'finish', label: 'پایان', kind: noPain ? '' : 'pri' },
+  ]);
+  if (pick === 'pain') {
+    if (view.tab !== 'interview' || view.editingId) { view.editingId = null; go('interview'); }
+    showQuestion(14);
+    return false;
+  }
+  if (pick !== 'finish') return false;
   const now = nowIso();
   iv.status = 'done';
   iv.endedAt = now;
@@ -257,13 +274,22 @@ export async function finishInterview(iv, { skipNav = false } = {}) {
   save();
   if (!skipNav) {
     toSummary();
-    offerBackup(); // not awaited: finishing must not wait for the answer
+    offerBackup();
   }
   return true;
 }
 
-async function offerBackup() {
-  if ((await ask('پشتیبان بگیرم؟', 'یادداشت‌ها فقط روی همین گوشی است.', [{ id: 'backup', label: 'پشتیبان JSON', kind: 'pri' }])) === 'backup') await backupJson();
+// Own sheet, not ask(): ask() resolves after the sheet closed, and by then the tap
+// no longer counts as a user gesture, so navigator.share would be refused.
+function offerBackup() {
+  const done = state.interviews.filter((i) => i.status === 'done').length;
+  openSheet(`<h2>مصاحبه‌ی ${toFa(done)} ثبت شد</h2><p>یادداشت‌ها فقط روی همین گوشی است. پشتیبان بگیرم؟</p>
+    <div class="actions"><button type="button" class="pri" data-bk>پشتیبان JSON</button><button type="button" data-close>حالا نه</button></div>`);
+  $('sheet').onclick = (e) => {
+    if (!e.target.closest('[data-bk]')) return;
+    backupJson(); // starts the share synchronously, inside this tap
+    closeSheet();
+  };
 }
 
 export async function abandonInterview(iv) {
@@ -349,8 +375,12 @@ export function fieldHtml(key, ctx = 'f') {
   return `<div><label class="field">${esc(f.label)}${ctl}</label>${rb}</div>`;
 }
 
+const ivTitle = (iv, contact) => contact?.title || iv.facts.name?.trim() || 'بدون مخاطب';
+
 const timerText = (iv) =>
   `${clockText((iv.endedAt ? Date.parse(iv.endedAt) : Date.now()) - Date.parse(iv.startedAt))} از ۲۰:۰۰`;
+
+const isLate = (iv) => Date.now() - Date.parse(iv.startedAt) >= 20 * 60000;
 
 function tickTimer() {
   const el = $('timer');
@@ -361,6 +391,7 @@ function tickTimer() {
     return;
   }
   el.textContent = timerText(iv);
+  el.classList.toggle('late', isLate(iv));
 }
 
 const tags = (list) => `<ul class="tags">${list.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`;
@@ -379,9 +410,10 @@ function renderInterview(root) {
   const iv = currentInterview();
   if (!iv) {
     const done = state.interviews.filter((i) => i.status === 'done').length;
+    const goal = done < 5 ? 5 : 10;
     root.innerHTML = `<div class="top"><h1>مصاحبه</h1></div>
-      <div class="row"><div class="big">${toFa(done)} از ۵</div>
-      <div class="bar" aria-hidden="true"><i style="width:${Math.min(done, 5) * 20}%"></i></div>
+      <div class="row"><div class="big">${done > 10 ? `${toFa(done)} مصاحبه` : `${toFa(done)} از ${toFa(goal)}`}</div>
+      <div class="bar" aria-hidden="true"><i style="width:${Math.min(done / goal, 1) * 100}%"></i></div>
       <p class="meta">بعد از ۵ مصاحبه: اگر دست‌کم ۳ نفر پیگیری مدارک یا مهلت‌ها را جزو ۳ درد اصلی‌شان بدانند و نمونه‌ی تازه بگویند، ادامه می‌دهم.</p></div>
       <div class="stack"><button type="button" class="pri" data-pick>انتخاب از مخاطبان</button>
       <button type="button" data-walkin>مصاحبه بدون مخاطب</button></div>`;
@@ -396,12 +428,12 @@ function renderInterview(root) {
   const strip = factsLine(iv);
   const groups = GROUPS.map((g) => `<h2 class="sec">${toFa(g.id)}. ${esc(g.title)}</h2>${QUESTIONS.filter((q) => q.group === g.id).map((q) => rowHtml(q, iv)).join('')}`).join('');
   const past = view.editingId === iv.id;
-  root.innerHTML = `<div class="top"><div><h1>${esc(contact ? contact.title : 'بدون مخاطب')}</h1>${past ? '' : `<div class="meta" id="timer">${timerText(iv)}</div>`}</div>
+  root.innerHTML = `<div class="top"><div><h1 id="iv-title" class="iv-title">${esc(ivTitle(iv, contact))}</h1>${past ? '' : `<div class="meta${isLate(iv) ? ' late' : ''}" id="timer">${timerText(iv)}</div>`}</div>
     <div class="acts">${past ? '<button type="button" class="dark" data-done>تمام</button>' : '<button type="button" class="danger" data-abandon>رها کردن</button><button type="button" class="dark" data-end>پایان</button>'}</div></div>
     ${past ? `<p class="banner">ویرایش مصاحبه‌ی ${esc(faDate(iv.startedAt))}</p>` : ''}
-    <button type="button" class="facts-strip" data-toggle-facts aria-expanded="${factsOpen}" aria-controls="facts-form"><span id="facts-strip"${strip ? '' : ' class="muted"'}>${esc(strip || 'اطلاعات را اینجا بنویس')}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+    <button type="button" class="facts-strip" data-toggle-facts aria-expanded="${factsOpen}" aria-controls="facts-form"><span id="facts-strip"${strip ? '' : ' class="muted"'}>${esc(strip || 'اطلاعات را اینجا بنویس')}</span>${CHEV}</button>
     <div id="facts-form" class="facts-form"${factsOpen ? '' : ' hidden'}>${FACT_KEYS.map((k) => fieldHtml(k, 'form')).join('')}</div>
-    <details><summary>قبل از شروع</summary>
+    <details><summary>قبل از شروع${CHEV}</summary>
       <p>${esc(BEFORE_START)}</p><p>${esc(MAIN_RULE)}</p>${tags(FOLLOWUPS)}
       <ul class="rules">${DONT_DO.map((d) => `<li>${esc(d)}</li>`).join('')}</ul></details>
     ${groups}`;
@@ -455,7 +487,7 @@ function showQuestion(n) {
 
 /* ---------- contacts tab ---------- */
 
-const FILTERS = [['todo', 'کارها'], ['booked', 'قرار'], ['done', 'انجام‌شده'], ['more', 'بیشتر']];
+const FILTERS = [['todo', 'کارها'], ['booked', 'قرار'], ['done', 'انجام‌شده'], ['more', 'همه']];
 const FILTER_STATUS = { todo: ['new', 'messaged'], booked: ['booked'], done: ['done'] };
 const EMPTY_LINE = { todo: 'کاری نمانده.', booked: 'هنوز قراری نیست.', done: 'هنوز مصاحبه‌ای انجام نشده.', more: 'مخاطبی نیست.' };
 const ST_CLASS = { messaged: ' m', booked: ' b', done: ' d', declined: ' x' };
@@ -474,6 +506,15 @@ const bookedText = (iso) => {
   if (isNaN(d)) return '';
   return `${new Intl.DateTimeFormat('fa-IR-u-ca-persian', { month: 'long', day: 'numeric' }).format(d)}، ${toFa(hhmm(d))}`;
 };
+
+// live Jalali readback under a datetime-local input
+const bookedRb = (v) => { const iso = fromLocalInput(v); return iso ? bookedText(iso) : ''; };
+function watchBookedRb() {
+  const sheet = $('sheet');
+  const input = sheet.querySelector('input[type="datetime-local"]');
+  const rb = sheet.querySelector('.rb');
+  sheet.oninput = () => { rb.textContent = bookedRb(input.value); };
+}
 
 function setStatus(c, status) {
   c.status = status;
@@ -497,8 +538,8 @@ function contactRow(c) {
   return `<div class="row crow">
     <div class="cacts">${act ? `<button type="button" class="act${act[0] === 'start' ? ' pri' : ''}" data-act="${act[0]}" data-id="${esc(c.id)}">${act[1]}</button>` : ''}${link}
     <select aria-label="وضعیت، ${esc(title)}" data-status="${esc(c.id)}">${opts}</select></div>
-    <h3><button type="button" class="qbtn" data-edit="${esc(c.id)}">${esc(title)}</button></h3>
-    <div class="meta"><span class="pb ${esc(c.priority)}" role="img" aria-label="اولویت ${esc(c.priority)}">${esc(c.priority)}</span>${c.area ? `<span>${esc(c.area)}</span>` : ''}<span class="st${ST_CLASS[c.status] || ''}">${esc(pill)}</span></div>
+    <h2><button type="button" class="qbtn" data-edit="${esc(c.id)}">${esc(title)}</button></h2>
+    <div class="meta"><span class="pb ${esc(c.priority)}" role="img" aria-label="اولویت ${esc(c.priority)}">${esc(c.priority)}</span>${c.area ? `<span>${esc(c.area)}</span>` : ''}<span class="st${ST_CLASS[c.status] || ''}" aria-hidden="true">${esc(pill)}</span></div>
   </div>`;
 }
 
@@ -548,7 +589,7 @@ const IV_PILL = { active: ['m', 'در حال انجام'], done: ['d', 'انجا
 
 function ivRow(iv) {
   const c = state.contacts.find((x) => x.id === iv.contactId);
-  const title = esc(c?.title || 'بدون مخاطب');
+  const title = esc(ivTitle(iv, c));
   const [cls, label] = IV_PILL[iv.status] ?? ['', ''];
   const meta = `<div class="meta"><span>${faDate(iv.startedAt)}</span><span class="st ${cls}">${label}</span></div>`;
   if (iv.status === 'abandoned') {
@@ -581,7 +622,7 @@ function renderSummary(root) {
   root.innerHTML = `<div class="top"><h1>خلاصه</h1></div>
     ${card5}${card10}${warn}${stamp}
     <div id="summary-actions">
-      <p class="meta">${toFa(t.done)} ردیف</p>
+      <p class="meta">${toFa(t.done)} مصاحبه در فایل</p>
       <button type="button" class="pri wide" data-csv>خروجی CSV برای بله یا تلگرام</button>
       <button type="button" data-csv-copy>کپی متن CSV</button>
       <button type="button" data-backup>پشتیبان JSON</button>
@@ -593,7 +634,7 @@ function renderSummary(root) {
     <footer class="foot">
       <p>ذخیره‌ی ماندگار: ${PERSIST_TEXT[state.meta.persisted] ?? 'پشتیبانی نمی‌شود'}</p>
       <p id="offline-status">${offlineReady ? 'آماده‌ی کار آفلاین' : ''}</p>
-      <p>نسخه‌ی <bdi>${VERSION}</bdi></p>
+      <p>نسخه‌ی <bdi>${toFa(VERSION)}</bdi></p>
       <button type="button" data-guide>راهنما</button>
     </footer>`;
   root.onclick = async (e) => {
@@ -638,6 +679,7 @@ export async function sendFile(name, text, type) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
+  toast(`فایل \u2066${name}\u2069 دانلود شد`);
   return true;
 }
 
@@ -669,14 +711,17 @@ export async function restoreJson(file) {
   } catch {
     result = { ok: false };
   }
-  if (!result.ok) { toast('این فایل پشتیبان این برنامه نیست', { error: true }); return; }
+  if (!result.ok) { toast('این فایل پشتیبان این برنامه نیست', { error: true, ms: 6000 }); return; }
   const { contacts, interviews } = result.counts;
-  const pick = await ask('بازیابی از پشتیبان', `${toFa(contacts)} مخاطب، ${toFa(interviews)} مصاحبه. همه‌ی داده‌های فعلی جایگزین می‌شود.`, [{ id: 'go', label: 'جایگزین کن', kind: 'danger' }]);
+  const when = new Date(file.lastModified);
+  const live = state.interviews.some((i) => i.status === 'active');
+  const body = `${toFa(contacts)} مخاطب، ${toFa(interviews)} مصاحبه. فایل پشتیبان: ${faDate(when.toISOString())}، ${toFa(hhmm(when))}.\nهمه‌ی داده‌های فعلی جایگزین می‌شود.${live ? '\nمصاحبه‌ی در حال انجام هم جایگزین می‌شود.' : ''}`;
+  const pick = await ask('بازیابی از پشتیبان', body, [{ id: 'go', label: 'جایگزین کن', kind: 'danger' }]);
   if (pick !== 'go') return;
   try {
     localStorage.setItem('interview-app-v1-before-restore', JSON.stringify(state));
   } catch {
-    toast('بازیابی انجام نشد: نسخه‌ی فعلی ذخیره نشد', { error: true });
+    toast('بازیابی انجام نشد: نسخه‌ی فعلی ذخیره نشد', { error: true, ms: 6000 });
     return;
   }
   const prev = state;
@@ -689,7 +734,7 @@ export async function restoreJson(file) {
   view.editingId = null;
   if (!save()) {
     state = prev;
-    toast('بازیابی ذخیره نشد', { error: true });
+    toast('بازیابی ذخیره نشد', { error: true, ms: 6000 });
     render();
     return;
   }
@@ -722,7 +767,9 @@ function openCopySheet(c) {
 function openBookSheet(c) {
   openSheet(`<h2>زمان قرار، اختیاری</h2>
     <label class="field">روز و ساعت<input type="datetime-local" dir="ltr" id="book-at" value="${esc(toLocalInput(c.bookedAt))}"></label>
+    <div class="rb">${esc(bookedRb(toLocalInput(c.bookedAt)))}</div>
     <div class="actions"><button type="button" class="pri" data-save>ذخیره</button><button type="button" data-close>لغو</button></div>`, { onClose: refreshContacts });
+  watchBookedRb();
   $('sheet').onclick = (e) => {
     if (!e.target.closest('[data-save]')) return;
     c.bookedAt = fromLocalInput($('book-at').value);
@@ -744,8 +791,9 @@ function openContactSheet(c) {
     <label class="field">لینک آگهی<input data-f="contact.link" type="url" dir="ltr" inputmode="url" value="${esc(c.link)}" autocomplete="off"></label>
     <label class="field">وضعیت<select data-f="contact.status">${stat}</select></label>
     <label class="field">زمان قرار<input data-f="contact.bookedAt" type="datetime-local" dir="ltr" value="${esc(toLocalInput(c.bookedAt))}"></label>
+    <div class="rb">${esc(bookedRb(toLocalInput(c.bookedAt)))}</div>
     <label class="field">یادداشت<textarea data-f="contact.note" autocomplete="off">\n${esc(c.note)}</textarea></label>
-    <div class="actions">${c.source === 'manual' ? `<button type="button" class="danger" id="c-del" data-del${inState ? '' : ' hidden'}>حذف مخاطب</button>` : ''}<button type="button" data-close>بستن</button></div>`,
+    <div class="actions"><button type="button" class="pri" id="c-start" data-start${inState ? '' : ' hidden'}>شروع مصاحبه</button>${c.source === 'manual' ? `<button type="button" class="danger" id="c-del" data-del${inState ? '' : ' hidden'}>حذف مخاطب</button>` : ''}<button type="button" data-close>بستن</button></div>`,
   { onClose: () => {
     view.contact = null;
     // a just-created contact must be visible when the list returns
@@ -755,7 +803,9 @@ function openContactSheet(c) {
     }
     refreshContacts();
   } });
+  watchBookedRb();
   $('sheet').onclick = async (e) => {
+    if (e.target.closest('[data-start]')) { await closeSheet(); await beginFor(c.id); refreshContacts(); return; }
     if (!e.target.closest('[data-del]')) return;
     const pick = await ask('حذف مخاطب؟', 'برای همیشه پاک می‌شود. مصاحبه‌هایش می‌ماند.', [{ id: 'delete', label: 'حذف', kind: 'danger' }]);
     if (pick !== 'delete') { openContactSheet(c); return; }
@@ -780,6 +830,7 @@ function resolveField(path) {
         if (!state.contacts.includes(c)) { // first input of a new contact: create it now, not on open
           state.contacts.unshift(c);
           $('c-del')?.removeAttribute('hidden');
+          $('c-start')?.removeAttribute('hidden');
         }
       },
     };
@@ -806,6 +857,7 @@ function patchDependents(path, source, value) {
   const strip = $('facts-strip');
   if (!iv || !strip) return;
   const line = factsLine(iv);
+  if (!iv.contactId) $('iv-title').textContent = ivTitle(iv, null);
   strip.textContent = line || 'اطلاعات را اینجا بنویس';
   strip.classList.toggle('muted', !line);
   const hints = keyHints(iv);
@@ -902,6 +954,9 @@ export function showOnboarding() {
 /* ---------- boot ---------- */
 
 window.addEventListener('storage', (e) => { if (e.key === KEY) location.reload(); });
+
+// from the error bar: backs up what is in memory, even when storage is failing
+$('save-bar-btn').addEventListener('click', backupJson);
 
 document.querySelector('nav').addEventListener('click', (e) => {
   const b = e.target.closest('[data-tab]');
