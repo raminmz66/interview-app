@@ -168,6 +168,7 @@ try {
   await page.waitForSelector('#timer');
   assert((await page.textContent('#timer')).includes(' از ۲۰:۰۰'), 'timer text ' + (await page.textContent('#timer')));
   assert((await page.locator('#tab-interview .q').count()) === 18, '18 rows');
+  assert((await page.locator('#tab-interview .hint:visible').count()) === 0, 'no hints on a fresh interview');
   assert((await page.locator('#tab-interview h1').textContent()).trim() === 'بدون مخاطب', 'walk-in title');
 
   step('8 question sheet: fields, readback, next, back');
@@ -193,13 +194,8 @@ try {
   assert((await page.textContent('#facts-strip')).includes('ماهی ۸۰۰ هزار'), 'facts strip');
 
   step('10 key hints');
-  assert(await page.locator('.q[data-n="5"] .hint').isHidden(), 'no hint yet on 5');
-  await page.click('.q[data-n="10"]');
-  await page.fill('#sheet textarea', 'نکته');
-  await page.goBack();
-  assert(await page.locator('.q[data-n="5"] .hint').isVisible(), 'hint on 5');
-  assert(await page.locator('.q[data-n="9"] .hint').isVisible(), 'hint on 9');
-  assert(await page.locator('.q[data-n="14"] .hint').isHidden(), 'no hint on 14');
+  for (const n of [14, 9, 16, 17]) assert(await page.locator(`.q[data-n="${n}"] .hint`).isVisible(), 'hint on ' + n);
+  assert(await page.locator('.q[data-n="5"] .hint').isHidden(), 'no hint on 5');
 
   step('11 facts form syncs with sheet');
   await page.click('[data-toggle-facts]');
@@ -268,7 +264,7 @@ try {
   await page.waitForFunction(() => document.getElementById('toast').textContent.includes('مصاحبه‌ی نیمه‌کاره باز شد'));
   assert(await page.locator('#timer').isVisible(), 'interview tab shown after reload');
   await page.click('[data-end]');
-  assert((await page.textContent('#sheet')).includes('۵'), 'key list in finish sheet');
+  assert((await page.textContent('#sheet')).includes('۱۴، ۹، ۱۷'), 'key list in finish sheet');
   assert((await page.textContent('#sheet')).includes('شدت درد ثبت نشده') && (await page.locator('#sheet [data-ask=pain]').textContent()).trim() === 'ثبت شدت درد', 'finish sheet flags missing pain rating');
   await page.click('#sheet [data-ask=pain]');
   await page.waitForSelector('#sheet [data-f="facts.pain_rating"]');

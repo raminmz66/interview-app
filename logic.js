@@ -1,5 +1,5 @@
 // Pure logic: no DOM, no storage, no Date code at module top level.
-import { LOG_HEADERS, FACT_KEYS, QUESTIONS } from './data.js';
+import { LOG_HEADERS, FACT_KEYS, QUESTIONS, SHORT, ORDER } from './data.js';
 
 const FA = '۰۱۲۳۴۵۶۷۸۹';
 const AR = '٠١٢٣٤٥٦٧٨٩';
@@ -117,11 +117,15 @@ export function isFilled(iv, n) {
   return filled(iv.notes[`q${n}`]) || q.fields.some((f) => filled(iv.facts[f]));
 }
 
-export const emptyKeys = (iv) => QUESTIONS.filter((q) => q.key && !isFilled(iv, q.n)).map((q) => q.n);
+export const emptyKeys = (iv) =>
+  ORDER.filter((n) => QUESTIONS.find((q) => q.n === n).key && !isFilled(iv, n));
 
-export function keyHints(iv) {
-  return emptyKeys(iv).filter((n) => QUESTIONS.some((q) => q.n > n && filled(iv.notes[`q${q.n}`])));
-}
+export const keyHints = (iv) =>
+  emptyKeys(iv).filter((m) => ORDER.slice(ORDER.indexOf(m) + 1).some((n) => filled(iv.notes[`q${n}`])));
+
+export const shortFilled = (iv) => SHORT.filter((n) => isFilled(iv, n)).length;
+
+export const moreHasNote = (iv) => ORDER.some((n) => !SHORT.includes(n) && filled(iv.notes[`q${n}`]));
 
 const PILOT = { yes: 'بله', maybe: 'شاید', no: 'نه' };
 

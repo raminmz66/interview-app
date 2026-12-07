@@ -112,7 +112,7 @@ export const QUESTIONS = [
     "n": 5,
     "group": 2,
     "text": "آخرین باری که کاری دیر شد کی بود؟ چی بود و چرا دیر شد؟",
-    "key": true,
+    "key": false,
     "fields": []
   },
   {
@@ -225,6 +225,9 @@ export const QUESTIONS = [
     ]
   }
 ];
+
+export const SHORT = [14, 9, 16, 17, 18];
+export const ORDER = [...SHORT, ...QUESTIONS.map((q) => q.n).filter((n) => !SHORT.includes(n))];
 
 export const FOLLOWUPS = [
   "«آخرین بار کی بود؟»",

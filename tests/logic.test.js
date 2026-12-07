@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { SEED, LOG_HEADERS } from '../data.js';
 import {
   normalizeDigits, toFa, tomanText, localDate, faDate, daysAgoText, clockText,
-  newState, parseState, validateBackup, newInterview, isFilled, keyHints, emptyKeys,
+  newState, parseState, validateBackup, newInterview, isFilled, keyHints, emptyKeys, shortFilled, moreHasNote,
   factsLine, tally, isHit, CSV_HEADERS, buildCsv, csvName,
 } from '../logic.js';
 
@@ -131,17 +131,37 @@ test('newInterview', () => {
 test('isFilled / keyHints / emptyKeys', () => {
   const iv = mk('active');
   assert.deepEqual(keyHints(iv), []);
-  assert.deepEqual(emptyKeys(iv), [5, 9, 14, 16, 17]);
-  iv.notes.q10 = 'x';
-  assert.deepEqual(keyHints(iv), [5, 9]);
+  assert.deepEqual(emptyKeys(iv), [14, 9, 16, 17]);
+  iv.notes.q9 = 'x';
+  assert.deepEqual(keyHints(iv), [14]);
   iv.facts.pain_rating = 'strong';
   assert.equal(isFilled(iv, 14), true);
-  assert.deepEqual(keyHints(iv), [5, 9]);
-  iv.notes.q5 = '   ';
-  assert.equal(isFilled(iv, 5), false);
-  iv.notes.q5 = 'ok';
-  assert.equal(isFilled(iv, 5), true);
-  assert.deepEqual(emptyKeys(iv), [9, 16, 17]);
+  assert.deepEqual(emptyKeys(iv), [16, 17]);
+  const late = mk('active'); late.notes.q18 = 'x';
+  assert.deepEqual(keyHints(late), [14, 9, 16, 17]);
+  const more = mk('active'); more.notes.q1 = 'x';
+  assert.deepEqual(keyHints(more), [14, 9, 16, 17]);
+  more.notes.q5 = '   ';
+  assert.equal(isFilled(more, 5), false);
+  more.notes.q5 = 'ok';
+  assert.equal(isFilled(more, 5), true);
+  assert.ok(!keyHints(more).includes(5) && !emptyKeys(mk('active')).includes(5));
+});
+
+test('shortFilled / moreHasNote', () => {
+  const iv = mk('active');
+  assert.equal(shortFilled(iv), 0);
+  assert.equal(moreHasNote(iv), false);
+  iv.facts.pain_rating = 'strong';
+  iv.notes.q18 = 'x';
+  assert.equal(shortFilled(iv), 2);
+  assert.equal(moreHasNote(iv), false);
+  iv.facts.clients_count = '12'; // a Q1 fact does not count
+  assert.equal(moreHasNote(iv), false);
+  iv.notes.q1 = ' ';
+  assert.equal(moreHasNote(iv), false);
+  iv.notes.q1 = 'y';
+  assert.equal(moreHasNote(iv), true);
 });
 
 test('factsLine', () => {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { LOG_HEADERS, FACT_KEYS, FIELDS, QUESTIONS, SEED, OPENERS } from '../data.js';
+import { LOG_HEADERS, FACT_KEYS, FIELDS, QUESTIONS, SHORT, ORDER, SEED, OPENERS } from '../data.js';
 
 const csv = readFileSync('/home/ramin/projects/idea/validation/accountant-log.csv', 'utf8');
 
@@ -18,7 +18,9 @@ test('fact keys', () => {
 
 test('questions', () => {
   assert.equal(QUESTIONS.length, 18);
-  assert.deepEqual(QUESTIONS.filter(q => q.key).map(q => q.n), [5, 9, 14, 16, 17]);
+  assert.deepEqual(QUESTIONS.filter(q => q.key).map(q => q.n), [9, 14, 16, 17]);
+  assert.deepEqual(SHORT, [14, 9, 16, 17, 18]);
+  assert.deepEqual(ORDER, [14, 9, 16, 17, 18, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 15]);
   for (const q of QUESTIONS) for (const f of q.fields) assert.ok(FACT_KEYS.includes(f), f);
   assert.ok(QUESTIONS[0].text.startsWith('الان تقریباً برای چند تا مشتری'));
 });
