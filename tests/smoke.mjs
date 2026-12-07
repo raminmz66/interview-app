@@ -186,7 +186,7 @@ try {
   assert((await page.locator('#sheet [data-f="facts.charge_per_client_toman"]').count()) === 1, 'charge field');
   assert(await page.evaluate(() => document.activeElement?.dataset.f !== 'notes.q3'), 'note not focused on open (no keyboard pop-up)');
   assert((await page.$eval('#sheet h2', (e) => getComputedStyle(e).fontVariantNumeric)) === 'normal', 'sheet title digits are proportional (no gap before «،»)');
-  assert((await page.locator('#sheet h2 .xtra').textContent()).trim() === '(اضافی)', 'extra marker in the title of a non-short question');
+  assert((await page.locator('#sheet h2 .xtra').textContent()).trim() === '(اگر وقت شد)', 'extra marker in the title of a non-short question');
   // keyboard up: fake a smaller visual viewport; the nav must stop being sticky and the focused note must stay visible
   await page.evaluate(() => {
     Object.defineProperty(window.visualViewport, 'height', { configurable: true, get: () => window.innerHeight - 300 });

@@ -465,9 +465,9 @@ function renderInterview(root) {
   const more = GROUPS.map((g) => ({ g, ns: QUESTIONS.filter((q) => q.group === g.id && !SHORT.includes(q.n)).map((q) => q.n) }))
     .filter(({ ns }) => ns.length)
     .map(({ g, ns }) => `<h2 class="sec">${toFa(g.id)}. ${esc(g.title)}</h2>${rows(ns)}`).join('');
-  const groups = `<h2 class="sec short">۵ دقیقه‌ای <span class="cnt" id="short-progress">${progress(iv)}</span></h2>${rows(SHORT)}
+  const groups = `<h2 class="sec short">سؤال‌های ۵ دقیقه‌ای <span class="cnt" id="short-progress">${progress(iv)}</span></h2>${rows(SHORT)}
     ${past ? '' : '<button type="button" id="end-bottom" data-end hidden>پایان</button>'}
-    <details id="more-qs"${moreHasNote(iv) ? ' open' : ''}><summary>اگه وقت داشت، ${toFa(QUESTIONS.length - SHORT.length)} سؤال${CHEV}</summary>${more}</details>`;
+    <details id="more-qs"${moreHasNote(iv) ? ' open' : ''}><summary>اگر وقت شد، ${toFa(QUESTIONS.length - SHORT.length)} سؤال دیگر${CHEV}</summary>${more}</details>`;
   root.innerHTML = `<div class="top"><div><h1 id="iv-title" class="iv-title">${esc(ivTitle(iv, contact))}</h1>${past ? '' : `<div class="meta${isOver(iv) ? ' over' : ''}${isLate(iv) ? ' late' : ''}" id="timer">${timerText(iv)}</div>`}</div>
     <div class="acts">${past ? '<button type="button" class="dark" data-done>تمام</button>' : '<button type="button" class="danger" data-abandon>رها کردن</button><button type="button" id="end-top" data-end>پایان</button>'}</div></div>
     ${past ? `<p class="banner">ویرایش مصاحبه‌ی ${esc(faDate(iv.startedAt))}</p>` : ''}
@@ -508,7 +508,7 @@ function showQuestion(n, { scrollTo } = {}) {
   // a visited question outside the short set must not hide when the sheet closes
   if (!SHORT.includes(n)) $('more-qs')?.setAttribute('open', '');
   const group = GROUPS.find((g) => g.id === q.group);
-  openSheet(`<h2>سؤال ${toFa(n)}، ${esc(group.title)}${SHORT.includes(n) ? '' : ' <span class="xtra">(اضافی)</span>'}</h2>
+  openSheet(`<h2>سؤال ${toFa(n)}، ${esc(group.title)}${SHORT.includes(n) ? '' : ' <span class="xtra">(اگر وقت شد)</span>'}</h2>
     <p class="qtext">${esc(q.text)}</p>
     ${tags(FOLLOWUPS)}
     ${n === 16 ? `<div class="pitch"><div class="sec">متن معرفی</div><p>${esc(PITCH)}</p></div>` : ''}
