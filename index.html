@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>مصاحبه‌ی حسابدارها</title>
+<meta name="theme-color" content="#1c2f55">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="مصاحبه">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main id="main">
+  <section id="tab-interview" aria-label="مصاحبه"></section>
+  <section id="tab-contacts" aria-label="مخاطبان" hidden></section>
+  <section id="tab-summary" aria-label="خلاصه" hidden></section>
+</main>
+<p id="saveline" class="saveline" role="status"></p>
+<nav class="tabs" aria-label="بخش‌ها">
+  <button type="button" data-tab="interview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 4h14v16H5zM9 9h6M9 13h6"/></svg>مصاحبه</button>
+  <button type="button" data-tab="contacts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 15-5 16 0"/></svg>مخاطبان</button>
+  <button type="button" data-tab="summary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>خلاصه</button>
+</nav>
+<div id="sheet-host" hidden>
+  <div class="scrim" data-close></div>
+  <div id="sheet" class="sheet" role="dialog" aria-modal="true" tabindex="-1"></div>
+</div>
+<div id="toast" role="status"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

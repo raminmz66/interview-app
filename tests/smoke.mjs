@@ -1,0 +1,147 @@
+// Browser smoke test. Chromium only, 390x844. Run: node tests/smoke.mjs
+// BASE_URL set: test that URL instead of serving the repo locally.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HOME = process.env.HOME;
+const PW_CORE = process.env.PW_CORE || '/home/ramin/.npm/_npx/e41f203b7505f1fb/node_modules/playwright-core/index.mjs';
+const CHROME = process.env.CHROME || `${HOME}/.cache/ms-playwright/chromium-1194/chrome-linux/chrome`;
+const { chromium } = await import(PW_CORE);
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
+  '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.ttf': 'font/ttf',
+};
+
+let server = null;
+let base = process.env.BASE_URL;
+if (!base) {
+  server = http.createServer((req, res) => {
+    const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    if (!p.startsWith('/interview-app/')) { res.writeHead(404).end(); return; }
+    const rel = p.slice('/interview-app/'.length) || 'index.html';
+    const file = path.join(ROOT, rel.endsWith('/') ? rel + 'index.html' : rel);
+    if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404).end(); return; }
+    res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' });
+    fs.createReadStream(file).pipe(res);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}/interview-app/`;
+}
+
+const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
+const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'fa-IR' });
+const page = await ctx.newPage();
+const errors = [];
+page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+
+const assert = (ok, msg) => { if (!ok) throw new Error('FAIL: ' + msg); };
+const step = (n) => console.log('step', n);
+let failed = null;
+
+try {
+  step('1 first-run card');
+  await page.goto(base);
+  await page.waitForSelector('#onboard h1');
+  assert((await page.textContent('#onboard h1')).includes('فقط روی همین گوشی'), 'onboarding heading');
+
+  step('2 start');
+  await page.click('#onboard-start');
+  await page.waitForSelector('#onboard', { state: 'detached' });
+  assert((await page.locator('nav [data-tab]').count()) === 3, '3 tabs');
+  assert(await page.locator('nav').isVisible(), 'tab bar visible');
+  assert((await page.textContent('h1:visible')).trim() === 'مصاحبه', 'h1 مصاحبه');
+  assert((await page.textContent('#saveline')).includes('ذخیره شد، '), 'save line after start');
+  const meta = await page.evaluate(() => JSON.parse(localStorage.getItem('interview-app-v1')).meta);
+  assert(meta.onboarded === true && (meta.persisted === null || typeof meta.persisted === 'boolean'), 'meta stored');
+
+  step('3 reload keeps onboarded');
+  await page.reload();
+  await page.waitForSelector('h1:visible');
+  assert((await page.locator('#onboard').count()) === 0, 'no onboarding after reload');
+
+  step('4 tab contacts');
+  await page.click('nav [data-tab=contacts]');
+  assert((await page.textContent('h1:visible')).trim() === 'مخاطبان', 'h1 مخاطبان');
+  assert((await page.getAttribute('nav [data-tab=contacts]', 'aria-current')) === 'page', 'aria-current');
+  assert((await page.locator('nav [aria-current]').count()) === 1, 'one aria-current');
+
+  step('5 sheets: ask, back, swap, copy fallback');
+  const h0 = await page.evaluate(() => history.length);
+  const opened = () => page.evaluate(() => !document.getElementById('sheet-host').hidden);
+  // choose
+  await page.evaluate(async () => { const m = await import('./app.js'); window.__r = m.ask('عنوان', 'متن', [{ id: 'yes', label: 'بله', kind: 'pri' }]); });
+  assert(await opened(), 'ask opens sheet');
+  assert((await page.evaluate(() => history.length)) === h0 + 1, 'one history entry');
+  await page.click('#sheet [data-ask=yes]');
+  assert((await page.evaluate(() => window.__r)) === 'yes', 'ask resolves id');
+  assert(!(await opened()), 'sheet closed after choose');
+  // android back
+  await page.evaluate(async () => { const m = await import('./app.js'); window.__r = m.ask('عنوان', 'متن', [{ id: 'yes', label: 'بله' }]); });
+  await page.goBack();
+  assert((await page.evaluate(() => window.__r)) === null, 'back resolves null');
+  assert(!(await opened()), 'sheet closed by back');
+  // cancel button
+  await page.evaluate(async () => { const m = await import('./app.js'); window.__r = m.ask('عنوان', 'متن', [{ id: 'yes', label: 'بله' }]); });
+  await page.click('#sheet [data-close]');
+  assert((await page.evaluate(() => window.__r)) === null, 'cancel resolves null');
+  assert((await page.evaluate(() => history.length)) <= h0 + 1, 'history not growing');
+  // swap keeps one entry, second ask right after first resolves
+  const swapped = await page.evaluate(async () => {
+    const m = await import('./app.js');
+    m.openSheet('<h2>one</h2>');
+    m.openSheet('<h2>two</h2>');
+    const stateOn = history.state && history.state.sheet;
+    const text = document.querySelector('#sheet h2').textContent;
+    await m.closeSheet();
+    const stateOff = history.state && history.state.sheet;
+    const a = m.ask('x', 'y', [{ id: 'k', label: 'k' }]);
+    document.querySelector('#sheet [data-ask=k]').click();
+    return { stateOn, stateOff, text, a: await a, open: !document.getElementById('sheet-host').hidden };
+  });
+  assert(swapped.stateOn === 1 && !swapped.stateOff && swapped.text === 'two' && swapped.a === 'k' && !swapped.open, 'swap/close/ask chain ' + JSON.stringify(swapped));
+  // copy fallback when clipboard + execCommand fail
+  const copied = await page.evaluate(async () => {
+    const m = await import('./app.js');
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('no')) }, configurable: true });
+    document.execCommand = () => false;
+    const ok = await m.copyText('<b>متن</b>');
+    const ta = document.querySelector('#sheet textarea');
+    return { ok, val: ta && ta.value, ro: ta && ta.readOnly };
+  });
+  assert(copied.ok === false && copied.val === '<b>متن</b>' && copied.ro, 'copy fallback sheet ' + JSON.stringify(copied));
+  await page.goBack();
+  assert(!(await opened()), 'fallback sheet closed by back');
+  // toast
+  await page.evaluate(async () => { (await import('./app.js')).toast('سلام'); });
+  assert(await page.locator('#toast [role=status], #toast[role=status]').first().isVisible(), 'toast visible');
+
+  step('6 corrupt storage');
+  await page.evaluate(() => localStorage.setItem('interview-app-v1', '{oops'));
+  await page.reload();
+  await page.waitForSelector('#toast:not(:empty)');
+  const found = await page.evaluate(() =>
+    Object.keys(localStorage).filter((k) => k.startsWith('interview-app-v1-corrupt-')).map((k) => localStorage.getItem(k)));
+  assert(found.length === 1 && found[0] === '{oops', 'corrupt copy kept ' + JSON.stringify(found));
+  assert((await page.textContent('#toast')).includes('خوانده نشد'), 'corrupt toast text');
+  assert(await page.locator('#toast').isVisible(), 'toast visible');
+  const fresh = await page.evaluate(() => JSON.parse(localStorage.getItem('interview-app-v1')));
+  assert(fresh.v === 1 && fresh.contacts.length === 30, 'fresh state saved after corrupt copy');
+  await page.waitForSelector('#onboard');
+  await page.click('#onboard-start');
+  await page.waitForSelector('#onboard', { state: 'detached' });
+
+  step('7 no errors');
+  assert(errors.length === 0, errors.join('\n'));
+} catch (e) {
+  failed = e;
+} finally {
+  await browser.close();
+  server?.close();
+}
+if (failed) { console.error(failed.message); console.error(errors.join('\n')); process.exit(1); }
+console.log('smoke ok');
