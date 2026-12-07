@@ -150,15 +150,22 @@ function fitSheet() {
   if (!vv) return;
   const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
   $('sheet').style.bottom = `${kb}px`;
+  // iOS may scroll the page by the keyboard height, which zeroes kb; the keyboard is still up
+  const up = window.innerHeight - vv.height > 0;
   // keyboard up: keep the whole sheet inside the visible area, it scrolls inside
-  $('sheet').style.maxHeight = kb > 0 ? `${Math.round(vv.height * 0.92)}px` : '';
+  $('sheet').style.maxHeight = up ? `${Math.round(vv.height * 0.92)}px` : '';
   // keyboard up: the nav scrolls with the content (CSS .kb) so it never covers a field
-  $('sheet').classList.toggle('kb', kb > 0);
+  $('sheet').classList.toggle('kb', up);
 }
 window.visualViewport?.addEventListener('resize', () => {
   fitSheet();
   const a = document.activeElement;
-  if ($('sheet').classList.contains('kb') && $('sheet').contains(a)) a.scrollIntoView({ block: 'center' });
+  const sh = $('sheet');
+  if (!sh.classList.contains('kb') || a === sh || !sh.contains(a)) return;
+  // only when the field is outside the visible sheet, so the question stays in view and rereading isn't undone
+  const r = a.getBoundingClientRect();
+  const box = sh.getBoundingClientRect();
+  if (r.top < box.top || r.bottom > box.bottom) a.scrollIntoView({ block: 'nearest' });
 });
 window.visualViewport?.addEventListener('scroll', fitSheet);
 
@@ -404,13 +411,14 @@ function tickTimer() {
   syncEnd(iv);
 }
 
-// bottom «پایان»: shown at 5/5 or once the 5 minutes are over; dark only at 5/5
+// «پایان»: bottom one shown at 5/5 or once over 5:00, dark only at 5/5; top one always shown, dark at 5/5 or over 5:00
 function syncEnd(iv) {
   const end = $('end-bottom');
   if (!end) return;
   const full = shortFilled(iv) === SHORT.length;
   end.hidden = !(full || isOver(iv));
   end.classList.toggle('dark', full);
+  $('end-top')?.classList.toggle('dark', full || isOver(iv));
 }
 const hintsFor = (iv) => (view.editingId === iv.id ? [] : keyHints(iv));
 
@@ -457,11 +465,11 @@ function renderInterview(root) {
   const more = GROUPS.map((g) => ({ g, ns: QUESTIONS.filter((q) => q.group === g.id && !SHORT.includes(q.n)).map((q) => q.n) }))
     .filter(({ ns }) => ns.length)
     .map(({ g, ns }) => `<h2 class="sec">${toFa(g.id)}. ${esc(g.title)}</h2>${rows(ns)}`).join('');
-  const groups = `<h2 class="sec short">۵ دقیقه‌ای <span class="cnt" id="short-progress" aria-live="polite">${progress(iv)}</span></h2>${rows(SHORT)}
+  const groups = `<h2 class="sec short">۵ دقیقه‌ای <span class="cnt" id="short-progress">${progress(iv)}</span></h2>${rows(SHORT)}
     ${past ? '' : '<button type="button" id="end-bottom" data-end hidden>پایان</button>'}
     <details id="more-qs"${moreHasNote(iv) ? ' open' : ''}><summary>اگه وقت داشت، ${toFa(QUESTIONS.length - SHORT.length)} سؤال${CHEV}</summary>${more}</details>`;
   root.innerHTML = `<div class="top"><div><h1 id="iv-title" class="iv-title">${esc(ivTitle(iv, contact))}</h1>${past ? '' : `<div class="meta${isOver(iv) ? ' over' : ''}${isLate(iv) ? ' late' : ''}" id="timer">${timerText(iv)}</div>`}</div>
-    <div class="acts">${past ? '<button type="button" class="dark" data-done>تمام</button>' : '<button type="button" class="danger" data-abandon>رها کردن</button><button type="button" class="dark" data-end>پایان</button>'}</div></div>
+    <div class="acts">${past ? '<button type="button" class="dark" data-done>تمام</button>' : '<button type="button" class="danger" data-abandon>رها کردن</button><button type="button" id="end-top" data-end>پایان</button>'}</div></div>
     ${past ? `<p class="banner">ویرایش مصاحبه‌ی ${esc(faDate(iv.startedAt))}</p>` : ''}
     <button type="button" class="facts-strip" data-toggle-facts aria-expanded="${factsOpen}" aria-controls="facts-form"><span id="facts-strip"${strip ? '' : ' class="muted"'}>${esc(strip || 'اطلاعات را اینجا بنویس')}</span>${CHEV}</button>
     <div id="facts-form" class="facts-form"${factsOpen ? '' : ' hidden'}>${FACT_KEYS.map((k) => fieldHtml(k, 'form')).join('')}</div>
@@ -500,7 +508,7 @@ function showQuestion(n, { scrollTo } = {}) {
   // a visited question outside the short set must not hide when the sheet closes
   if (!SHORT.includes(n)) $('more-qs')?.setAttribute('open', '');
   const group = GROUPS.find((g) => g.id === q.group);
-  openSheet(`<h2>سؤال ${toFa(n)}، ${esc(group.title)}${SHORT.includes(n) ? '' : ' <span class="xtra">اضافه</span>'}</h2>
+  openSheet(`<h2>سؤال ${toFa(n)}، ${esc(group.title)}${SHORT.includes(n) ? '' : ' <span class="xtra">(اضافی)</span>'}</h2>
     <p class="qtext">${esc(q.text)}</p>
     ${tags(FOLLOWUPS)}
     ${n === 16 ? `<div class="pitch"><div class="sec">متن معرفی</div><p>${esc(PITCH)}</p></div>` : ''}

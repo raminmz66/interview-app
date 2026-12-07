@@ -168,13 +168,14 @@ try {
   await page.waitForSelector('#timer');
   assert((await page.textContent('#timer')).includes(' از ۰۵:۰۰'), 'timer text ' + (await page.textContent('#timer')));
   assert((await page.locator('#more-qs h2').count()) === 5 && !(await page.textContent('#more-qs')).includes('جمع‌بندی'), 'folded section has 5 group headings, no empty جمع‌بندی');
-  assert((await page.getAttribute('#short-progress', 'aria-live')) === 'polite', 'progress is a live region');
+  assert((await page.getAttribute('#short-progress', 'aria-live')) === null, 'progress has no aria-live');
   assert((await page.locator('#tab-interview .q').count()) === 18, '18 rows');
   const first5 = await page.$$eval('#tab-interview .q', (r) => r.slice(0, 5).map((x) => +x.dataset.n));
   assert(JSON.stringify(first5) === '[14,9,16,17,18]', 'short set first ' + first5);
   assert(!(await page.$eval('#more-qs', (d) => d.open)), 'more section closed');
   assert((await page.textContent('#short-progress')).trim() === '۰ از ۵', 'progress 0');
   assert(await page.locator('#end-bottom').isHidden(), 'no bottom finish yet');
+  assert(await page.locator('#end-top').isVisible() && !(await page.getAttribute('#end-top', 'class') || '').includes('dark'), 'top finish is visible and outline at start');
   assert((await page.locator('#tab-interview .hint:visible').count()) === 0, 'no hints on a fresh interview');
   assert((await page.locator('#tab-interview h1').textContent()).trim() === 'بدون مخاطب', 'walk-in title');
 
@@ -185,7 +186,7 @@ try {
   assert((await page.locator('#sheet [data-f="facts.charge_per_client_toman"]').count()) === 1, 'charge field');
   assert(await page.evaluate(() => document.activeElement?.dataset.f !== 'notes.q3'), 'note not focused on open (no keyboard pop-up)');
   assert((await page.$eval('#sheet h2', (e) => getComputedStyle(e).fontVariantNumeric)) === 'normal', 'sheet title digits are proportional (no gap before «،»)');
-  assert((await page.locator('#sheet h2 .xtra').textContent()).trim() === 'اضافه', 'extra marker in the title of a non-short question');
+  assert((await page.locator('#sheet h2 .xtra').textContent()).trim() === '(اضافی)', 'extra marker in the title of a non-short question');
   // keyboard up: fake a smaller visual viewport; the nav must stop being sticky and the focused note must stay visible
   await page.evaluate(() => {
     Object.defineProperty(window.visualViewport, 'height', { configurable: true, get: () => window.innerHeight - 300 });
@@ -193,6 +194,16 @@ try {
   });
   assert(await page.$eval('#sheet', (e) => e.classList.contains('kb')), 'sheet gets kb class while the keyboard is up');
   assert((await page.$eval('#sheet .nav', (e) => getComputedStyle(e).position)) === 'static', 'nav is static under .kb');
+  // iOS scrolls the page by the keyboard height: offsetTop eats the bottom offset, but the keyboard is still up
+  await page.evaluate(() => {
+    Object.defineProperty(window.visualViewport, 'offsetTop', { configurable: true, get: () => 300 });
+    window.visualViewport.dispatchEvent(new Event('scroll'));
+  });
+  assert(await page.$eval('#sheet', (e) => e.classList.contains('kb')), 'kb class survives a page scroll by the keyboard height');
+  await page.evaluate(() => {
+    delete window.visualViewport.offsetTop;
+    window.visualViewport.dispatchEvent(new Event('scroll'));
+  });
   await page.focus('#sheet textarea[data-f="notes.q3"]');
   await page.evaluate(() => window.visualViewport.dispatchEvent(new Event('resize')));
   assert(await page.evaluate(() => {
@@ -200,6 +211,24 @@ try {
     const sh = document.getElementById('sheet').getBoundingClientRect();
     return r.top >= sh.top && r.bottom <= sh.bottom;
   }), 'focused note inside the visible sheet under .kb');
+  // the note already fits: a further resize must not move the sheet (the user may have scrolled up to reread)
+  const top0 = await page.$eval('#sheet', (e) => { e.scrollTop = Math.max(0, e.scrollTop - 5); return e.scrollTop; });
+  await page.evaluate(() => window.visualViewport.dispatchEvent(new Event('resize')));
+  assert((await page.$eval('#sheet', (e) => e.scrollTop)) === top0, 'resize with the note already visible does not scroll the sheet');
+  // the focused field is below the visible box: the resize brings it into view
+  await page.evaluate(() => {
+    Object.defineProperty(window.visualViewport, 'height', { configurable: true, get: () => window.innerHeight - 500 });
+    window.visualViewport.dispatchEvent(new Event('resize'));
+  });
+  await page.$eval('#sheet', (e) => { e.scrollTop = 0; });
+  const hidden = await page.evaluate(() => document.activeElement.getBoundingClientRect().bottom > document.getElementById('sheet').getBoundingClientRect().bottom);
+  assert(hidden, 'setup: note is below the sheet bottom after scrolling to the top');
+  await page.evaluate(() => window.visualViewport.dispatchEvent(new Event('resize')));
+  assert(await page.evaluate(() => {
+    const r = document.activeElement.getBoundingClientRect();
+    const sh = document.getElementById('sheet').getBoundingClientRect();
+    return r.top >= sh.top && r.bottom <= sh.bottom + 1;
+  }), 'resize scrolls a hidden focused note into view');
   await page.evaluate(() => {
     delete window.visualViewport.height;
     window.visualViewport.dispatchEvent(new Event('resize'));
@@ -370,6 +399,7 @@ try {
   assert((await page.locator('#timer').count()) === 0 && (await page.locator('[data-end]').count()) === 0, 'no timer or end in edit mode');
   await page.click('.q[data-n="1"]');
   await page.fill('#sheet textarea', 'ویرایش بعدی');
+  assert((await page.locator('#tab-interview .hint:visible').count()) === 0, 'no key hints after an edit in edit mode');
   await page.goBack();
   assert((await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).interviews[0].notes.q1)) === 'ویرایش بعدی', 'past interview autosaved');
   // leaving the interview tab drops edit mode
@@ -705,9 +735,11 @@ try {
   await page.fill('#sheet textarea', 'اضافه');
   await page.goBack();
   assert(await page.locator('#end-bottom').isVisible() && (await page.getAttribute('#end-bottom', 'class')).includes('dark'), 'bottom finish visible and dark at five');
+  assert((await page.getAttribute('#end-top', 'class') || '').includes('dark'), 'top finish dark at five');
   assert(await page.$eval('#more-qs', (d) => d.open), 'a note in the 13 opens the section');
   await page.reload();
   await page.waitForSelector('#timer');
+  assert(await page.locator('#end-bottom').isVisible() && (await page.getAttribute('#end-bottom', 'class')).includes('dark'), 'render of a 5/5 interview shows the dark bottom finish without any edit');
   assert(await page.$eval('#more-qs', (d) => d.open), 'open after reload');
   await page.click('#more-qs summary');
   await page.click('.q[data-n="9"]');

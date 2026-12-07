@@ -151,7 +151,7 @@ body:has(.save-bar:not([hidden])) #toast{top:calc(80px + env(safe-area-inset-top
 .sheet .nav{display:flex;gap:8px;position:sticky;bottom:0;background:var(--card);padding:8px 0}
 .sheet.kb .nav{position:static}
 .sheet .nav button{flex:1;padding:0 8px}
-.xtra{display:inline-block;margin-inline-start:6px;padding:0 8px;border-radius:10px;background:#ece6d2;color:var(--ink2);font-size:12px;font-weight:600;line-height:1.7;vertical-align:middle}
+.xtra{font-size:13px;font-weight:400;color:var(--ink2)}
 @keyframes rise{from{transform:translateY(48px)}}
 @keyframes drop{from{transform:translateY(-24px)}}
 
