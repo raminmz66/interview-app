@@ -5,7 +5,7 @@ import { SEED, LOG_HEADERS } from '../data.js';
 import {
   normalizeDigits, toFa, tomanText, localDate, faDate, daysAgoText, clockText,
   newState, parseState, validateBackup, newInterview, isFilled, keyHints, emptyKeys,
-  factsLine, tally, CSV_HEADERS, buildCsv, csvName,
+  factsLine, tally, isHit, CSV_HEADERS, buildCsv, csvName,
 } from '../logic.js';
 
 const NOW = '2026-12-07T08:00:00.000Z';
@@ -148,6 +148,11 @@ test('factsLine', () => {
   const iv = mk('active', { clients_count: '12', charge_per_client_toman: '800000', pilot_interest: 'maybe' });
   assert.equal(factsLine(iv), '۱۲ مشتری، ماهی ۸۰۰ هزار، پایلوت: شاید');
   assert.equal(factsLine(mk('active')), '');
+});
+
+test('isHit', () => {
+  const hit = (pain_rating) => isHit({ facts: { pain_rating } });
+  assert.deepEqual(['strong', 'medium', 'weak', ''].map(hit), [true, true, false, false]);
 });
 
 test('tally', () => {

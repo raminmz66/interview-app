@@ -135,11 +135,13 @@ export function factsLine(iv) {
   return parts.join('، ');
 }
 
+export const isHit = (iv) => ['strong', 'medium'].includes(iv.facts.pain_rating);
+
 export function tally(interviews) {
   const d = interviews.filter((iv) => iv.status === 'done');
   const count = (pred) => d.filter(pred).length;
   const done = d.length;
-  const hits = count((iv) => ['strong', 'medium'].includes(iv.facts.pain_rating));
+  const hits = count(isHit);
   const strong = count((iv) => iv.facts.pain_rating === 'strong');
   const pilotYes = count((iv) => iv.facts.pilot_interest === 'yes');
   return {

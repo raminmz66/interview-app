@@ -303,10 +303,46 @@ try {
   await page.fill('#sheet textarea', 'ویرایش بعدی');
   await page.goBack();
   assert((await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).interviews[0].notes.q1)) === 'ویرایش بعدی', 'past interview autosaved');
+  // leaving the interview tab drops edit mode
+  await page.click('nav [data-tab=summary]');
+  await page.click('nav [data-tab=interview]');
+  assert(!(await page.textContent('#tab-interview')).includes('ویرایش مصاحبه‌ی'), 'edit banner gone after tab round trip');
+  await page.evaluate(async (id) => { (await import('./app.js')).openPast(id); }, doneId);
   await page.click('[data-done]');
   await page.waitForFunction(() => document.querySelector('#tab-summary h1')?.textContent.trim() === 'خلاصه');
   await page.reload();
   await page.waitForSelector('[data-walkin]');
+
+  step('14b stale second tab does not overwrite');
+  {
+    const p2 = await ctx.newPage();
+    await p2.goto(base);
+    await p2.waitForSelector('h1:visible');
+    // block p2's storage listener so only the save guard is under test
+    await p2.evaluate(() => window.addEventListener('storage', (e) => e.stopImmediatePropagation(), true));
+    const addContact = (pg, id) => pg.evaluate(async (cid) => {
+      const m = await import('./app.js');
+      m.state.contacts.push({ id: cid, title: cid, area: '', priority: 'A', link: '', status: 'new', bookedAt: null, note: '', source: 'manual', updatedAt: new Date().toISOString() });
+      return m.save();
+    }, id);
+    assert((await addContact(page, 'p1-x')) === true, 'page 1 saves');
+    const [, saved] = await Promise.all([p2.waitForEvent('load'), addContact(p2, 'p2-x').catch(() => 'reloaded')]);
+    assert(saved !== true, 'stale page save is refused');
+    const stored = await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).contacts.map((c) => c.id));
+    assert(stored.includes('p1-x') && !stored.includes('p2-x'), 'stale page left page 1 data alone');
+    await p2.waitForSelector('h1:visible');
+    assert(await p2.evaluate(async () => (await import('./app.js')).state.contacts.some((c) => c.id === 'p1-x')), 'stale page reloaded with page 1 data');
+    // storage event reloads an idle second tab
+    await Promise.all([p2.waitForEvent('load'), addContact(page, 'p1-y')]);
+    await p2.waitForSelector('h1:visible');
+    assert(await p2.evaluate(async () => (await import('./app.js')).state.contacts.some((c) => c.id === 'p1-y')), 'storage event reloads other tab');
+    await p2.close();
+    await page.evaluate(async () => {
+      const m = await import('./app.js');
+      m.state.contacts = m.state.contacts.filter((c) => !c.id.startsWith('p1-'));
+      m.save();
+    });
+  }
 
   step('15 contacts tab: filters and rows');
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(base).origin });
@@ -614,6 +650,15 @@ try {
   assert(restored.meta.persisted === true, 'persisted kept from this phone');
   assert(restored.meta.lastBackupAt, 'newer lastBackupAt kept after restore');
   assert(JSON.parse(await page.evaluate(() => localStorage['interview-app-v1-before-restore'])).contacts.some((c) => c.id === 'm-x'), 'before-restore copy holds the old state');
+  // a backup stamped newer than the phone's wins
+  const future = '2099-01-01T00:00:00.000Z';
+  const newer = JSON.parse(bkText);
+  newer.meta.lastBackupAt = future;
+  await page.setInputFiles('#restore-file', { name: 'n.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(newer)) });
+  await page.waitForSelector('#sheet [data-ask=go]');
+  await page.click('#sheet [data-ask=go]');
+  await closed();
+  await page.waitForFunction((f) => JSON.parse(localStorage['interview-app-v1']).meta.lastBackupAt === f, future);
   // finishing shows the backup prompt
   await page.evaluate(async () => { (await import('./app.js')).startInterview(null, 'walkin'); });
   await page.waitForSelector('[data-end]');
@@ -626,7 +671,8 @@ try {
   {
     const src = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
     const appSrc = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
-    assert(src.match(/const CACHE = 'interview-([^']+)'/)?.[1] === appSrc.match(/VERSION = '([^']+)'/)?.[1], 'sw CACHE matches app VERSION');
+    const v = appSrc.match(/VERSION = '([^']+)'/)?.[1];
+    assert(v && src.match(/const CACHE = 'interview-([^']+)'/)?.[1] === v, 'sw CACHE matches app VERSION');
     const listed = [...src.match(/const ASSETS = \[([^\]]*)\]/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
     for (const a of listed) assert(a === './' || fs.existsSync(path.join(ROOT, a)), 'ASSETS path exists: ' + a);
     const shipped = [

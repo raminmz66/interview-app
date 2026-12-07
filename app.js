@@ -1,5 +1,5 @@
 // App shell: state, storage, tabs, sheets, toast, clipboard, first-run card.
-import { parseState, tally, daysAgoText, toFa, emptyKeys, newInterview, normalizeDigits, tomanText, clockText, faDate, localDate, isFilled, keyHints, factsLine, buildCsv, csvName, validateBackup } from './logic.js';
+import { parseState, tally, isHit, daysAgoText, toFa, emptyKeys, newInterview, normalizeDigits, tomanText, clockText, faDate, localDate, isFilled, keyHints, factsLine, buildCsv, csvName, validateBackup } from './logic.js';
 import { SEED, QUESTIONS, GROUPS, FIELDS, FACT_KEYS, FOLLOWUPS, BEFORE_START, MAIN_RULE, DONT_DO, PITCH, PAIN_HELP, OPENERS, STATUS_LABELS, RULE_AFTER_5, RULE_AFTER_10 } from './data.js';
 
 export const KEY = 'interview-app-v1';
@@ -11,8 +11,9 @@ export const view = { tab: 'interview', editingId: null, filter: 'todo', contact
 let saveError = false;
 let lastSavedAt = null;
 // Set once the service worker is ready; renderers read it so the text survives re-renders.
-export let offlineReady = false;
-export const setOfflineReady = (v) => { offlineReady = !!v; };
+let offlineReady = false;
+// The exact string this page last read or wrote for KEY; another value in storage means a newer tab wrote it.
+let lastWritten = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -27,17 +28,20 @@ function paintSave() {
     : lastSavedAt
       ? `ذخیره شد، ${toFa(lastSavedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }))}`
       : '';
-  document.querySelectorAll('.saveline').forEach((el) => {
-    el.textContent = text;
-    el.classList.toggle('err', saveError);
-  });
+  $('saveline').textContent = text;
+  $('saveline').classList.toggle('err', saveError);
   // success text is not announced; only the error goes to a live region
   $('save-alert').textContent = saveError ? text : '';
 }
 
 export function save() {
   try {
-    localStorage.setItem(KEY, JSON.stringify(state));
+    // a stale tab must not overwrite what a newer tab saved: reload and show that data instead
+    const cur = localStorage.getItem(KEY);
+    if (cur !== null && cur !== lastWritten) { location.reload(); return false; }
+    const json = JSON.stringify(state);
+    localStorage.setItem(KEY, json);
+    lastWritten = json;
     saveError = false;
     lastSavedAt = new Date();
   } catch {
@@ -49,14 +53,8 @@ export function save() {
 
 /* ---------- tabs ---------- */
 
-const placeholder = (title) => (root) => {
-  root.innerHTML = `<div class="top"><h1>${esc(title)}</h1></div>`;
-};
-// Tasks 4, 6, 7 replace these. Each renderer gets its tab root element.
-export const renderers = {
-  interview: placeholder('مصاحبه'),
-  contacts: placeholder('مخاطبان'),
-};
+// Each renderer gets its tab root element.
+export const renderers = {};
 
 export function render() {
   for (const t of Object.keys(renderers)) $(`tab-${t}`).hidden = t !== view.tab;
@@ -66,6 +64,7 @@ export function render() {
 
 export function go(tab) {
   const changed = tab !== view.tab;
+  if (tab !== 'interview') view.editingId = null;
   view.tab = tab;
   render();
   document.querySelectorAll('nav [data-tab]').forEach((b) => {
@@ -546,7 +545,6 @@ renderers.contacts = renderContacts;
 const STOP = 'بایست یا مسیر را عوض کن';
 const PERSIST_TEXT = { true: 'فعال', false: 'فعال نشد' };
 const IV_PILL = { active: ['m', 'در حال انجام'], done: ['d', 'انجام شد'], abandoned: ['', 'رها شده'] };
-const isHit = (iv) => ['strong', 'medium'].includes(iv.facts.pain_rating);
 
 function ivRow(iv) {
   const c = state.contacts.find((x) => x.id === iv.contactId);
@@ -569,11 +567,11 @@ function renderSummary(root) {
   const card5 = `<div class="row">${t.done < 5
     ? `<div class="big">${toFa(t.done)} از ۵ مصاحبه</div>`
     : `<div class="tally" role="img" aria-label="${toFa(t.hits)} از ${toFa(t.done)}">${done.map((iv) => (isHit(iv) ? `<i class="y">${CHECK}</i>` : '<i></i>')).join('')}</div>${verdict5}`}
-    <p class="help">${RULE_AFTER_5}</p></div>`;
+    <p class="help">${esc(RULE_AFTER_5)}</p></div>`;
   const card10 = t.pass10 === null ? '' : `<div class="row" id="tally10">${t.pass10
     ? `<p class="verdict ok">دمو بساز: ${toFa(t.strong)} نفر درد قوی و ${toFa(t.pilotYes)} نفر پایلوت بله گفتند</p>`
     : `<p class="verdict no">${STOP}</p><p class="help">درد قوی: ${toFa(t.strong)} نفر، پایلوت بله: ${toFa(t.pilotYes)} نفر</p>`}
-    <p class="help">${RULE_AFTER_10}</p></div>`;
+    <p class="help">${esc(RULE_AFTER_10)}</p></div>`;
   const warn = t.missingRating ? `<p class="banner" id="warn-rating">${toFa(t.missingRating)} مصاحبه شدت درد ندارد. بدون آن، درد واقعی حساب نمی‌شود.</p>` : '';
   const bk = state.meta.lastBackupAt;
   const lastEnd = done.reduce((m, i) => (i.endedAt && i.endedAt > m ? i.endedAt : m), '');
@@ -903,6 +901,8 @@ export function showOnboarding() {
 
 /* ---------- boot ---------- */
 
+window.addEventListener('storage', (e) => { if (e.key === KEY) location.reload(); });
+
 document.querySelector('nav').addEventListener('click', (e) => {
   const b = e.target.closest('[data-tab]');
   if (b) go(b.dataset.tab);
@@ -913,6 +913,7 @@ function boot() {
   try { raw = localStorage.getItem(KEY); } catch { /* blocked storage: first save reports it */ }
   const parsed = parseState(raw, SEED, new Date().toISOString());
   state = parsed.state;
+  lastWritten = raw;
   if (history.state?.sheet) history.back(); // reload left a stale sheet entry; pop it (popstate ignored: no sheet open)
   go('interview');
   if (parsed.error === 'corrupt') {
@@ -961,13 +962,13 @@ function watchUpdates(reg) {
   if (reg.installing) track(reg.installing);
   reg.addEventListener('updatefound', () => track(reg.installing));
   // a home-screen app reopened from memory does not re-check on its own
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
 }
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').then(watchUpdates, () => { /* no worker: app still works online */ });
   navigator.serviceWorker.ready.then(() => {
-    setOfflineReady(true);
+    offlineReady = true;
     paintOffline();
   });
 }
