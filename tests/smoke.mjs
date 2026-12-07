@@ -622,13 +622,46 @@ try {
   await page.waitForSelector('#tab-summary:not([hidden]) h1');
   await dismissBackup();
 
-  step('21 no errors');
-  assert(errors.length === 0, errors.join('\n'));
+  step('21 service worker ready');
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await page.click('nav [data-tab=summary]');
+  await page.waitForFunction(() => document.getElementById('offline-status')?.textContent.trim() === 'آماده‌ی کار آفلاین');
+
+  step('22 sw ASSETS match shipped files');
+  {
+    const src = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+    const listed = [...src.match(/const ASSETS = \[([^\]]*)\]/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    for (const a of listed) assert(a === './' || fs.existsSync(path.join(ROOT, a)), 'ASSETS path exists: ' + a);
+    const shipped = [
+      ...['fonts', 'icons'].flatMap((d) => fs.readdirSync(path.join(ROOT, d)).map((f) => `${d}/${f}`)),
+      ...fs.readdirSync(ROOT).filter((f) => /\.(html|css|js|webmanifest)$/.test(f) && f !== 'sw.js'),
+    ];
+    for (const f of shipped) assert(listed.includes(f), 'shipped file missing from ASSETS: ' + f);
+  }
+
+  step('23 offline reload (last browser step)');
+  // an in-progress interview with a note, so reload has stored data to show
+  await page.evaluate(async () => { (await import('./app.js')).startInterview(null, 'walkin'); });
+  await page.click('.q[data-n="2"]');
+  await page.fill('#sheet textarea', 'یادداشت آفلاین');
+  await page.goBack();
+  if (server) { server.closeAllConnections(); server.close(); }
+  await ctx.setOffline(true);
+  await page.reload();
+  await page.waitForSelector('h1:visible');
+  assert((await page.locator('nav [data-tab]').count()) === 3, 'offline: tab bar renders');
+  assert((await page.locator('h1:visible').count()) >= 1, 'offline: h1 present');
+  assert((await page.textContent('.q[data-n="2"] .note1')).trim() === 'یادداشت آفلاین', 'offline: stored note shown');
+  assert(await page.evaluate(() => document.fonts.check("16px Vazirmatn")), 'offline: font available');
+
+  step('24 no errors');
+  const real = errors.filter((e) => !e.includes('net::ERR_INTERNET_DISCONNECTED'));
+  assert(real.length === 0, real.join('\n'));
 } catch (e) {
   failed = e;
 } finally {
   await browser.close();
-  server?.close();
+  if (server?.listening) { server.closeAllConnections(); server.close(); }
 }
 if (failed) { console.error(failed.message); console.error(errors.join('\n')); process.exit(1); }
 console.log('smoke ok');

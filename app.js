@@ -932,3 +932,40 @@ function boot() {
 }
 
 boot();
+
+/* ---------- offline and updates ---------- */
+
+function paintOffline() {
+  ['offline-status', 'offline-line'].forEach((id) => {
+    const el = $(id);
+    if (el) el.textContent = 'آماده‌ی کار آفلاین';
+  });
+}
+
+function watchUpdates(reg) {
+  let reloading = false;
+  const offer = (worker) => {
+    $('update-banner').hidden = false;
+    $('update-reload').onclick = () => {
+      reloading = true;
+      worker.postMessage('SKIP_WAITING');
+    };
+  };
+  // controllerchange also fires on the very first install; only reload when the user asked
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloading) location.reload(); });
+  if (reg.waiting) offer(reg.waiting);
+  reg.addEventListener('updatefound', () => {
+    const w = reg.installing;
+    w.addEventListener('statechange', () => {
+      if (w.state === 'installed' && navigator.serviceWorker.controller) offer(w);
+    });
+  });
+}
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').then(watchUpdates, () => { /* no worker: app still works online */ });
+  navigator.serviceWorker.ready.then(() => {
+    setOfflineReady(true);
+    paintOffline();
+  });
+}

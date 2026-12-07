@@ -87,6 +87,8 @@ details p{margin:0 0 10px;font-size:15px}
 .top>div:first-child{min-width:0}
 .acts{display:flex;gap:8px;flex:none}
 .banner{margin:0 0 8px;padding:10px 12px;border-radius:12px;background:var(--saft);color:var(--safd);font-weight:600;font-size:14px}
+.update{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 16px 8px}
+.update button{flex:none;min-height:44px;font-size:14px}
 
 /* contacts tab */
 .crow{position:relative}
