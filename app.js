@@ -1,5 +1,5 @@
 // App shell: state, storage, tabs, sheets, toast, clipboard, first-run card.
-import { parseState, toFa, newInterview, normalizeDigits, tomanText, clockText, isFilled, keyHints, factsLine } from './logic.js';
+import { parseState, toFa, newInterview, normalizeDigits, tomanText, clockText, faDate, isFilled, keyHints, factsLine } from './logic.js';
 import { SEED, QUESTIONS, GROUPS, FIELDS, FACT_KEYS, FOLLOWUPS, BEFORE_START, MAIN_RULE, DONT_DO, PITCH, PAIN_HELP } from './data.js';
 
 export const KEY = 'interview-app-v1';
@@ -223,7 +223,7 @@ export async function copyText(text) {
 
 /* ---------- interview tab ---------- */
 
-const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" role="img" aria-label="پر شده"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 let factsOpen = false;
 let timerId = 0;
 let sheetN = 0;
@@ -242,6 +242,11 @@ export function startInterview(contactId, channel) {
   return iv;
 }
 
+// Live readback under a field: toman words or the Persian date; null = field has none.
+const readback = (key, v) => (FIELDS[key].toman ? tomanText(v) : FIELDS[key].type === 'date' ? (v ? faDate(v) : '') : null);
+const firstLine = (iv, n) => (iv.notes[`q${n}`] || '').split('\n').find((l) => l.trim()) || '';
+const rowLabel = (iv, n) => `سؤال ${toFa(n)}${isFilled(iv, n) ? '، پر شده' : ''}`;
+
 export function fieldHtml(key, ctx = 'f') {
   const f = FIELDS[key];
   const v = currentInterview()?.facts[key] ?? '';
@@ -258,7 +263,7 @@ export function fieldHtml(key, ctx = 'f') {
       : f.type === 'number' ? `<input ${attrs} inputmode="numeric" dir="ltr" value="${esc(toFa(v))}">`
         : f.type === 'date' ? `<input ${attrs} type="date" dir="ltr" value="${esc(v)}">`
           : `<input ${attrs} value="${esc(v)}">`;
-  const rb = f.toman ? `<div class="rb" data-rb="${path}">${esc(tomanText(v))}</div>` : '';
+  const rb = readback(key, v) !== null ? `<div class="rb" data-rb="${path}">${esc(readback(key, v))}</div>` : '';
   return `<div><label class="field">${esc(f.label)}${ctl}</label>${rb}</div>`;
 }
 
@@ -279,9 +284,9 @@ function tickTimer() {
 const tags = (list) => `<ul class="tags">${list.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`;
 
 function rowHtml(q, iv) {
-  const note = (iv.notes[`q${q.n}`] || '').split('\n').find((l) => l.trim()) || '';
+  const note = firstLine(iv, q.n);
   return `<div class="q${isFilled(iv, q.n) ? ' done' : ''}" data-n="${q.n}">
-    <span class="n"><b>${toFa(q.n)}</b>${CHECK}</span>
+    <span class="n" role="img" aria-label="${rowLabel(iv, q.n)}"><b>${toFa(q.n)}</b>${CHECK}</span>
     <div class="qb"><h3><button type="button" class="qbtn" data-open="${q.n}">${esc(q.text)}</button></h3>
     <div class="note1">${esc(note)}</div>
     <div class="hint"${keyHints(iv).includes(q.n) ? '' : ' hidden'}>هنوز جواب ندارد</div></div>
@@ -367,7 +372,8 @@ function showQuestion(n) {
 function resolveField(path) {
   const [scope, key] = path.split('.');
   const iv = currentInterview();
-  if (iv && (scope === 'facts' || scope === 'notes') && key in iv[scope]) {
+  const known = scope === 'facts' ? FACT_KEYS.includes(key) : scope === 'notes' && /^q([1-9]|1[0-8])$/.test(key);
+  if (iv && known) {
     return { obj: iv[scope], key, touch: () => { iv.updatedAt = new Date().toISOString(); } };
   }
   return null;
@@ -382,7 +388,7 @@ function patchDependents(path, source, value) {
     if (el.type === 'radio') el.checked = el.value === value;
     else if (el !== document.activeElement) el.value = num ? toFa(value) : value;
   });
-  document.querySelectorAll(`[data-rb="${path}"]`).forEach((el) => { el.textContent = tomanText(value); });
+  document.querySelectorAll(`[data-rb="${path}"]`).forEach((el) => { el.textContent = readback(key, value); });
   const iv = currentInterview();
   const strip = $('facts-strip');
   if (!iv || !strip) return;
@@ -393,12 +399,13 @@ function patchDependents(path, source, value) {
   document.querySelectorAll('#tab-interview .q').forEach((row) => {
     const n = +row.dataset.n;
     row.classList.toggle('done', isFilled(iv, n));
-    row.querySelector('.note1').textContent = (iv.notes[`q${n}`] || '').split('\n').find((l) => l.trim()) || '';
+    row.querySelector('.n').setAttribute('aria-label', rowLabel(iv, n));
+    row.querySelector('.note1').textContent = firstLine(iv, n);
     row.querySelector('.hint').hidden = !hints.includes(n);
   });
 }
 
-document.addEventListener('input', (e) => {
+const onField = (e) => {
   const el = e.target;
   const path = el.dataset?.f;
   const t = path && resolveField(path);
@@ -408,7 +415,10 @@ document.addEventListener('input', (e) => {
   t.touch();
   save();
   patchDependents(path, el, value);
-});
+};
+// input covers typing; change covers browsers that fire only change for radios or date pickers
+document.addEventListener('input', onField);
+document.addEventListener('change', onField);
 
 // numbers: show the stored Persian digits once typing is done
 document.addEventListener('focusout', (e) => {

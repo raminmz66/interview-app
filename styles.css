@@ -44,7 +44,7 @@ textarea{min-height:90px;resize:none}
 .big{font-size:34px;font-weight:700;line-height:1.2}
 .savebar{display:flex;gap:10px;align-items:center;padding:10px 16px;background:var(--card);border-top:1.5px solid var(--line)}
 .savebar .btn{flex:1}
-.q{display:flex;gap:10px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--line);min-height:52px;font-size:15px}
+.q{position:relative;display:flex;gap:10px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--line);min-height:52px;font-size:15px}
 .q .n{flex:none;width:30px;height:30px;border-radius:50%;background:var(--saft);color:var(--safd);display:grid;place-items:center;font-weight:700;font-size:14px}
 .q.done .n{background:var(--grn);color:#fff}
 details{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:10px 0;padding:0 12px}
@@ -72,7 +72,6 @@ details p{margin:0 0 10px;font-size:15px}
 .rules li{margin-bottom:8px}
 .tags{display:flex;flex-wrap:wrap;gap:6px;list-style:none;padding:0;margin:0 0 12px}
 .tags li{font-size:13px;background:var(--saft);color:var(--safd);border-radius:12px;padding:2px 10px}
-.q{position:relative}
 .q .qb{flex:1;min-width:0}
 .q h3{margin:0;font-size:15px;font-weight:400;line-height:1.7}
 .qbtn{display:block;width:100%;min-height:0;border:0;border-radius:0;background:none;padding:0;font-weight:400;text-align:start;color:inherit}
@@ -112,7 +111,7 @@ details p{margin:0 0 10px;font-size:15px}
 .pitch{background:var(--paper);border-radius:12px;padding:4px 12px 2px;margin-bottom:12px}
 .pitch .sec{margin:6px 0 2px}
 .pitch p{white-space:pre-line;margin:0 0 8px}
-.sheet .nav{display:flex;gap:8px;position:sticky;bottom:0;background:var(--card);padding:8px 0 env(safe-area-inset-bottom)}
+.sheet .nav{display:flex;gap:8px;position:sticky;bottom:0;background:var(--card);padding:8px 0}
 .sheet .nav button{flex:1;padding:0 8px}
 @keyframes rise{from{transform:translateY(48px)}}
 @keyframes drop{from{transform:translateY(-24px)}}

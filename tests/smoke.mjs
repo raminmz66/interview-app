@@ -208,6 +208,19 @@ try {
   await page.click('.q[data-n="1"]');
   assert((await page.inputValue('#sheet [data-f="facts.clients_count"]')) === '۱۲', 'sheet shows form value in Persian digits');
   await page.goBack();
+  await page.check('#facts-form [data-f="facts.pilot_interest"][value="yes"]');
+  assert((await page.textContent('#facts-strip')).includes('پایلوت: بله'), 'strip pilot');
+  await page.fill('#facts-form [data-f="facts.date"]', '2026-12-07');
+  assert((await page.textContent('#facts-form [data-rb="facts.date"]')).trim() === '۱۶ آذر ۱۴۰۵', 'persian date readback');
+  await page.click('.q[data-n="16"]');
+  assert(await page.locator('#sheet .pitch').isVisible(), 'pitch on q16');
+  assert(await page.isChecked('#sheet [data-f="facts.pilot_interest"][value="yes"]'), 'radio synced form to sheet');
+  await page.check('#sheet [data-f="facts.pilot_interest"][value="no"]');
+  assert(await page.isChecked('#facts-form [data-f="facts.pilot_interest"][value="no"]'), 'radio synced sheet to form');
+  await page.click('#sheet [data-step="-1"]');
+  assert((await page.locator('#sheet .pitch').count()) === 0, 'no pitch on q15');
+  assert((await page.getAttribute('.q[data-n="16"] .n', 'aria-label')) === 'سؤال ۱۶، پر شده', 'row aria-label');
+  await page.goBack();
 
   step('12 reload keeps notes');
   await page.reload();
