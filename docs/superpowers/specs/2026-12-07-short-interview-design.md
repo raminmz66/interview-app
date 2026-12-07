@@ -81,7 +81,7 @@ Bump `VERSION` (`app.js:6`) and `CACHE` (`sw.js:2`) together, v1 → v2, so inst
 
 ## Known risk
 
-The after-5 rule counts doc chasing **or** deadlines as a hit, with a recent example. The short set's example question (Q9) is about late documents only; the deadline example lived in Q5, which is not in the short set (Ramin's set). If someone names deadlines as their top pain at Q14, Ramin gets the example from Q14's follow-up «آخرین بار کی بود؟». No app change for this; Ramin can add Q5 to the set later if ratings come out thin.
+The after-5 rule counts doc chasing **or** deadlines as a hit, with a recent example. The short set's example question (Q9) is about late documents only; the deadline example lived in Q5, which is not in the short set (Ramin's set). If someone names deadlines as their top pain at Q14, Ramin gets the example from Q14's follow-up «آخرین بار کی بود؟». Ramin chose this over adding Q5 (2026-12-07). No app change for this; Ramin can add Q5 to the set later if ratings come out thin.
 
 ## Tests
 
