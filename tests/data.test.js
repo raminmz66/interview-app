@@ -43,4 +43,9 @@ test('openers', () => {
   const c2 = OPENERS[0].copies[1].text;
   assert.ok(c2.startsWith('سلام، من رامین هستم'));
   assert.ok(!/[«»]/.test(c2));
+  for (const o of OPENERS) for (const c of o.copies) {
+    assert.ok(c.text.includes('۵ دقیقه'), o.id + ' asks for 5 minutes');
+    assert.ok(!c.text.includes('۲۰'), o.id + ' has no 20 minutes');
+  }
+  assert.ok(OPENERS[0].copies[0].text.includes(`«${c2}»`), 'A1 copy 1 wraps copy 2');
 });
