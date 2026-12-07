@@ -1,9 +1,9 @@
 // App shell: state, storage, tabs, sheets, toast, clipboard, first-run card.
-import { parseState, tally, isHit, daysAgoText, toFa, emptyKeys, newInterview, normalizeDigits, tomanText, clockText, faDate, localDate, isFilled, keyHints, factsLine, buildCsv, csvName, validateBackup } from './logic.js';
-import { SEED, QUESTIONS, GROUPS, FIELDS, FACT_KEYS, FOLLOWUPS, BEFORE_START, MAIN_RULE, DONT_DO, PITCH, PAIN_HELP, OPENERS, STATUS_LABELS, RULE_AFTER_5, RULE_AFTER_10 } from './data.js';
+import { parseState, tally, isHit, daysAgoText, toFa, emptyKeys, newInterview, normalizeDigits, tomanText, clockText, faDate, localDate, isFilled, keyHints, shortFilled, moreHasNote, factsLine, buildCsv, csvName, validateBackup } from './logic.js';
+import { SEED, SHORT, ORDER, QUESTIONS, GROUPS, FIELDS, FACT_KEYS, FOLLOWUPS, BEFORE_START, MAIN_RULE, DONT_DO, PITCH, PAIN_HELP, OPENERS, STATUS_LABELS, RULE_AFTER_5, RULE_AFTER_10 } from './data.js';
 
 export const KEY = 'interview-app-v1';
-export const VERSION = 'v1';
+export const VERSION = 'v2';
 
 export let state;
 // filter: contacts chip; contact: the contact open in the edit sheet (a draft until its first input)
@@ -376,8 +376,9 @@ export function fieldHtml(key, ctx = 'f') {
 const ivTitle = (iv, contact) => contact?.title || iv.facts.name?.trim() || 'بدون مخاطب';
 
 const timerText = (iv) =>
-  `${clockText((iv.endedAt ? Date.parse(iv.endedAt) : Date.now()) - Date.parse(iv.startedAt))} از ۲۰:۰۰`;
+  `${clockText((iv.endedAt ? Date.parse(iv.endedAt) : Date.now()) - Date.parse(iv.startedAt))} از ۰۵:۰۰`;
 
+const isOver = (iv) => Date.now() - Date.parse(iv.startedAt) >= 5 * 60000;
 const isLate = (iv) => Date.now() - Date.parse(iv.startedAt) >= 20 * 60000;
 
 function tickTimer() {
@@ -389,6 +390,7 @@ function tickTimer() {
     return;
   }
   el.textContent = timerText(iv);
+  el.classList.toggle('over', isOver(iv));
   el.classList.toggle('late', isLate(iv));
 }
 
@@ -429,9 +431,15 @@ function renderInterview(root) {
   }
   const contact = iv.contactId && state.contacts.find((c) => c.id === iv.contactId);
   const strip = factsLine(iv);
-  const groups = GROUPS.map((g) => `<h2 class="sec">${toFa(g.id)}. ${esc(g.title)}</h2>${QUESTIONS.filter((q) => q.group === g.id).map((q) => rowHtml(q, iv)).join('')}`).join('');
   const past = view.editingId === iv.id;
-  root.innerHTML = `<div class="top"><div><h1 id="iv-title" class="iv-title">${esc(ivTitle(iv, contact))}</h1>${past ? '' : `<div class="meta${isLate(iv) ? ' late' : ''}" id="timer">${timerText(iv)}</div>`}</div>
+  const rows = (list) => list.map((n) => rowHtml(QUESTIONS.find((q) => q.n === n), iv)).join('');
+  const more = GROUPS.map((g) => ({ g, ns: ORDER.filter((n) => !SHORT.includes(n) && QUESTIONS.find((q) => q.n === n).group === g.id) }))
+    .filter(({ ns }) => ns.length)
+    .map(({ g, ns }) => `<h2 class="sec">${toFa(g.id)}. ${esc(g.title)}</h2>${rows(ns)}`).join('');
+  const groups = `<h2 class="sec">۵ دقیقه‌ای <span class="cnt" id="short-progress">${toFa(shortFilled(iv))} از ۵</span></h2>${rows(SHORT)}
+    ${past ? '' : `<button type="button" class="dark" id="end-bottom" data-end${shortFilled(iv) === 5 ? '' : ' hidden'}>پایان</button>`}
+    <details id="more-qs"${moreHasNote(iv) ? ' open' : ''}><summary>اگه وقت داشت، ۱۳ سؤال${CHEV}</summary>${more}</details>`;
+  root.innerHTML = `<div class="top"><div><h1 id="iv-title" class="iv-title">${esc(ivTitle(iv, contact))}</h1>${past ? '' : `<div class="meta${isOver(iv) ? ' over' : ''}${isLate(iv) ? ' late' : ''}" id="timer">${timerText(iv)}</div>`}</div>
     <div class="acts">${past ? '<button type="button" class="dark" data-done>تمام</button>' : '<button type="button" class="danger" data-abandon>رها کردن</button><button type="button" class="dark" data-end>پایان</button>'}</div></div>
     ${past ? `<p class="banner">ویرایش مصاحبه‌ی ${esc(faDate(iv.startedAt))}</p>` : ''}
     <button type="button" class="facts-strip" data-toggle-facts aria-expanded="${factsOpen}" aria-controls="facts-form"><span id="facts-strip"${strip ? '' : ' class="muted"'}>${esc(strip || 'اطلاعات را اینجا بنویس')}</span>${CHEV}</button>
@@ -474,13 +482,13 @@ function showQuestion(n, { focus = true } = {}) {
     ${n === 16 ? `<div class="pitch"><div class="sec">متن معرفی</div><p>${esc(PITCH)}</p></div>` : ''}
     ${q.fields.map((k) => fieldHtml(k, 'sheet')).join('')}
     <label class="field">یادداشت<textarea data-f="notes.q${n}" autocomplete="off">\n${esc(iv.notes[`q${n}`])}</textarea></label>
-    <div class="nav"><button type="button" data-step="-1"${n === 1 ? ' disabled' : ''}>→ قبلی</button>
+    <div class="nav"><button type="button" data-step="-1"${n === ORDER[0] ? ' disabled' : ''}>→ قبلی</button>
     <button type="button" data-close>بستن</button>
-    <button type="button" data-step="1"${n === QUESTIONS.length ? ' disabled' : ''}>بعدی ←</button></div>`);
+    <button type="button" data-step="1"${n === ORDER.at(-1) ? ' disabled' : ''}>بعدی ←</button></div>`);
   const sheet = $('sheet');
   sheet.onclick = (e) => {
     const b = e.target.closest('[data-step]');
-    if (b) showQuestion(sheetN + +b.dataset.step);
+    if (b) showQuestion(ORDER[ORDER.indexOf(sheetN) + +b.dataset.step]);
   };
   if (!focus) {
     sheet.querySelector('.seg')?.scrollIntoView({ block: 'center' });
@@ -881,6 +889,11 @@ function patchDependents(path, source, value) {
     row.querySelector('.note1').textContent = firstLine(iv, n);
     row.querySelector('.hint').hidden = !hints.includes(n);
   });
+  $('short-progress').textContent = `${toFa(shortFilled(iv))} از ۵`;
+  const end = $('end-bottom');
+  if (end) end.hidden = shortFilled(iv) < 5;
+  // a note in one of the 13 opens the section; never close it here (respects a manual close)
+  if (path.startsWith('notes.') && !SHORT.includes(+key.slice(1)) && value.trim()) $('more-qs').open = true;
 }
 
 const onField = (e) => {

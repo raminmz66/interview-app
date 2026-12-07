@@ -55,7 +55,10 @@ details[open] summary svg{transform:rotate(180deg)}
 .stack{display:flex;flex-direction:column;gap:10px;margin-top:14px}
 .top h1+.meta{margin-top:2px}
 #timer{font-weight:600;font-size:16px}
+#timer.over{background:var(--saft);color:var(--ink);border-radius:8px;padding:0 8px;width:fit-content}
 #timer.late{color:var(--red)}
+.sec .cnt{font-weight:400;color:var(--ink2)}
+#end-bottom{width:100%;margin-top:12px}
 .top h1.iv-title{font-size:17px;margin:0;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .facts-strip{width:100%;display:flex;align-items:center;justify-content:flex-start;text-align:start;font-weight:600;font-size:15px;border-color:var(--line);margin:4px 0}
 .facts-strip svg{width:20px;height:20px;margin-inline-start:auto;flex:none;transition:transform .2s var(--ease)}

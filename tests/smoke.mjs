@@ -166,12 +166,18 @@ try {
   assert((await page.textContent('#tab-interview')).includes('۰ از ۵'), 'empty progress');
   await page.click('text=مصاحبه بدون مخاطب');
   await page.waitForSelector('#timer');
-  assert((await page.textContent('#timer')).includes(' از ۲۰:۰۰'), 'timer text ' + (await page.textContent('#timer')));
+  assert((await page.textContent('#timer')).includes(' از ۰۵:۰۰'), 'timer text ' + (await page.textContent('#timer')));
   assert((await page.locator('#tab-interview .q').count()) === 18, '18 rows');
+  const first5 = await page.$$eval('#tab-interview .q', (r) => r.slice(0, 5).map((x) => +x.dataset.n));
+  assert(JSON.stringify(first5) === '[14,9,16,17,18]', 'short set first ' + first5);
+  assert(!(await page.$eval('#more-qs', (d) => d.open)), 'more section closed');
+  assert((await page.textContent('#short-progress')).trim() === '۰ از ۵', 'progress 0');
+  assert(await page.locator('#end-bottom').isHidden(), 'no bottom finish yet');
   assert((await page.locator('#tab-interview .hint:visible').count()) === 0, 'no hints on a fresh interview');
   assert((await page.locator('#tab-interview h1').textContent()).trim() === 'بدون مخاطب', 'walk-in title');
 
   step('8 question sheet: fields, readback, next, back');
+  await page.click('#more-qs summary');
   await page.click('.q[data-n="3"]');
   assert((await page.textContent('#sheet h2')).includes('سؤال ۳'), 'sheet title');
   assert((await page.locator('#sheet [data-f="facts.charge_per_client_toman"]').count()) === 1, 'charge field');
@@ -213,9 +219,19 @@ try {
   assert(await page.isChecked('#sheet [data-f="facts.pilot_interest"][value="yes"]'), 'radio synced form to sheet');
   await page.check('#sheet [data-f="facts.pilot_interest"][value="no"]');
   assert(await page.isChecked('#facts-form [data-f="facts.pilot_interest"][value="no"]'), 'radio synced sheet to form');
+  assert((await page.textContent('#short-progress')).trim() === '۱ از ۵', 'progress counts the pilot fact');
   await page.click('#sheet [data-step="-1"]');
-  assert((await page.locator('#sheet .pitch').count()) === 0, 'no pitch on q15');
+  assert((await page.textContent('#sheet h2')).includes('سؤال ۹') && (await page.locator('#sheet .pitch').count()) === 0, 'back from 16 is 9');
+  await page.click('#sheet [data-step="-1"]');
+  assert((await page.textContent('#sheet h2')).includes('سؤال ۱۴') && await page.isDisabled('#sheet [data-step="-1"]'), 'back disabled on 14');
+  for (const n of ['۹', '۱۶', '۱۷', '۱۸', '۱']) {
+    await page.click('#sheet [data-step="1"]');
+    assert((await page.textContent('#sheet h2')).includes(`سؤال ${n}،`), 'next shows ' + n);
+  }
   assert((await page.getAttribute('.q[data-n="16"] .n', 'aria-label')) === 'سؤال ۱۶، پر شده', 'row aria-label');
+  await page.goBack();
+  await page.click('.q[data-n="15"]');
+  assert(await page.isDisabled('#sheet [data-step="1"]'), 'next disabled on 15');
   await page.goBack();
 
   step('12 reload keeps notes');
@@ -325,6 +341,7 @@ try {
   const doneId = await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).interviews[0].id);
   await page.evaluate(async (id) => { (await import('./app.js')).openPast(id); }, doneId);
   assert((await page.textContent('#tab-interview .banner')).includes('ویرایش مصاحبه‌ی'), 'edit banner');
+  assert(await page.$eval('#more-qs', (d) => d.open), 'old answers open the section in edit mode');
   assert((await page.locator('#timer').count()) === 0 && (await page.locator('[data-end]').count()) === 0, 'no timer or end in edit mode');
   await page.click('.q[data-n="1"]');
   await page.fill('#sheet textarea', 'ویرایش بعدی');
@@ -579,7 +596,7 @@ try {
   await seedState([], { persisted: true });
   await openSummary();
   const foot = await sum.locator('.foot').textContent();
-  assert(foot.includes('ذخیره‌ی ماندگار: فعال') && foot.includes('نسخه‌ی ۱') && !foot.includes('v') && (await sum.locator('#offline-status').count()) === 1, 'footer text');
+  assert(foot.includes('ذخیره‌ی ماندگار: فعال') && foot.includes('نسخه‌ی ۲') && !foot.includes('v') && (await sum.locator('#offline-status').count()) === 1, 'footer text');
   assert(!(await sum.locator('#backup-stamp').getAttribute('class')).includes('stamp') && (await sum.locator('#backup-stamp').textContent()).trim() === 'هنوز پشتیبان نگرفته‌ای', 'no red stamp with nothing to back up');
   await seedState([], { persisted: false });
   await openSummary();
@@ -626,14 +643,46 @@ try {
   await page.evaluate(async () => { (await import('./app.js')).startInterview(null, 'walkin'); });
   await page.waitForSelector('#timer');
   assert(!(await page.getAttribute('#timer', 'class'))?.includes('late'), 'timer not late at start');
+  assert(!(await page.getAttribute('#timer', 'class'))?.includes('over'), 'timer not over at start');
   await page.click('[data-toggle-facts]');
   await page.fill('#facts-form [data-f="facts.name"]', 'آقای رضایی');
   assert((await page.textContent('#tab-interview h1')).trim() === 'آقای رضایی', 'header shows the typed name');
-  await page.evaluate(async () => { const m = await import('./app.js'); m.state.interviews[0].startedAt = new Date(Date.now() - 21 * 60000).toISOString(); m.save(); m.render(); });
-  assert((await page.getAttribute('#timer', 'class')).includes('late'), 'timer late after 20:00');
+  await page.fill('#facts-form [data-f="facts.clients_count"]', '5');
+  assert(!(await page.$eval('#more-qs', (d) => d.open)), 'a Q1 fact does not open the section');
+  const backdate = (min) => page.evaluate(async (m) => { const a = await import('./app.js'); a.state.interviews[0].startedAt = new Date(Date.now() - m * 60000).toISOString(); a.save(); a.render(); }, min);
+  await backdate(6);
+  const cls = async () => (await page.getAttribute('#timer', 'class')) || '';
+  assert((await cls()).includes('over') && !(await cls()).includes('late'), 'timer over after 5:00, not late');
+  await backdate(21);
+  assert((await cls()).includes('late') && (await cls()).includes('over'), 'timer late and over after 20:00');
   // with a rating the finish sheet has no pain warning
   await page.check('#facts-form [data-f="facts.pain_rating"][value="strong"]');
-  await page.click('[data-end]');
+  assert((await page.textContent('#short-progress')).trim() === '۱ از ۵', 'rating counts for Q14');
+  await page.click('.q[data-n="9"]');
+  await page.fill('#sheet textarea', 'الف');
+  await page.click('#sheet [data-step="1"]');
+  await page.fill('#sheet textarea', 'ب');
+  await page.click('#sheet [data-step="1"]');
+  await page.fill('#sheet textarea', 'ج');
+  assert((await page.textContent('#short-progress')).trim() === '۴ از ۵' && (await page.locator('#end-bottom').isHidden()), 'four of five, no bottom finish');
+  await page.click('#sheet [data-step="1"]');
+  await page.fill('#sheet textarea', 'د');
+  assert((await page.textContent('#short-progress')).trim() === '۵ از ۵', 'five of five');
+  await page.click('#sheet [data-step="1"]');
+  assert((await page.textContent('#sheet h2')).includes('سؤال ۱،'), 'next after 18 is 1');
+  await page.fill('#sheet textarea', 'اضافه');
+  await page.goBack();
+  assert(await page.locator('#end-bottom').isVisible(), 'bottom finish visible at five');
+  assert(await page.$eval('#more-qs', (d) => d.open), 'a note in the 13 opens the section');
+  await page.reload();
+  await page.waitForSelector('#timer');
+  assert(await page.$eval('#more-qs', (d) => d.open), 'open after reload');
+  await page.click('#more-qs summary');
+  await page.click('.q[data-n="9"]');
+  await page.fill('#sheet textarea', 'بیشتر');
+  await page.goBack();
+  assert(!(await page.$eval('#more-qs', (d) => d.open)), 'short-question typing keeps it closed');
+  await page.click('#end-bottom');
   assert(!(await page.textContent('#sheet')).includes('شدت درد ثبت نشده') && (await page.locator('#sheet [data-ask=pain]').count()) === 0, 'no pain flag when rated');
   await page.click('#sheet [data-ask=finish]');
   await page.waitForSelector('#tab-summary:not([hidden]) h1');
@@ -812,7 +861,7 @@ try {
   step('23 offline reload (last browser step)');
   // an in-progress interview with a note, so reload has stored data to show
   await page.evaluate(async () => { (await import('./app.js')).startInterview(null, 'walkin'); });
-  await page.click('.q[data-n="2"]');
+  await page.click('.q[data-n="9"]');
   await page.fill('#sheet textarea', 'یادداشت آفلاین');
   await page.goBack();
   if (server) { server.closeAllConnections(); server.close(); }
@@ -821,7 +870,7 @@ try {
   await page.waitForSelector('h1:visible');
   assert((await page.locator('nav [data-tab]').count()) === 3, 'offline: tab bar renders');
   assert((await page.locator('h1:visible').count()) >= 1, 'offline: h1 present');
-  assert((await page.textContent('.q[data-n="2"] .note1')).trim() === 'یادداشت آفلاین', 'offline: stored note shown');
+  assert((await page.textContent('.q[data-n="9"] .note1')).trim() === 'یادداشت آفلاین', 'offline: stored note shown');
   assert((await page.evaluate(async () => (await document.fonts.load('16px Vazirmatn')).length)) > 0, 'offline: font loads');
 
   step('24 no errors');
