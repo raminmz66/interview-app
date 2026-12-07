@@ -151,7 +151,7 @@ function fitSheet() {
   const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
   $('sheet').style.bottom = `${kb}px`;
   // iOS may scroll the page by the keyboard height, which zeroes kb; the keyboard is still up
-  const up = window.innerHeight - vv.height > 0;
+  const up = window.innerHeight - vv.height > 100; // 100px: ignore sub-pixel and toolbar jitter, a keyboard is far taller
   // keyboard up: keep the whole sheet inside the visible area, it scrolls inside
   $('sheet').style.maxHeight = up ? `${Math.round(vv.height * 0.92)}px` : '';
   // keyboard up: the nav scrolls with the content (CSS .kb) so it never covers a field
