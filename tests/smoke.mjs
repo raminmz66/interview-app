@@ -237,6 +237,43 @@ try {
   await page.reload();
   await page.waitForSelector('.q[data-n="3"]');
 
+  step('13b resume, finish, abandon, edit past');
+  await page.waitForFunction(() => document.getElementById('toast').textContent.includes('مصاحبه‌ی نیمه‌کاره باز شد'));
+  assert(await page.locator('#timer').isVisible(), 'interview tab shown after reload');
+  await page.click('[data-end]');
+  assert((await page.textContent('#sheet')).includes('۵'), 'key list in finish sheet');
+  await page.click('#sheet [data-ask=finish]');
+  await page.waitForFunction(() => document.querySelector('#tab-summary h1')?.textContent.trim() === 'خلاصه');
+  assert((await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).interviews[0].status)) === 'done', 'stored done');
+  await page.click('nav [data-tab=interview]');
+  assert((await page.textContent('#tab-interview')).includes('۱ از ۵'), 'progress 1 of 5');
+  await page.click('[data-walkin]');
+  await page.waitForSelector('#timer');
+  await page.click('[data-abandon]');
+  await page.click('#sheet [data-ask=abandon]');
+  await page.waitForSelector('[data-walkin]');
+  assert((await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).interviews[1].status)) === 'abandoned', 'stored abandoned');
+  assert((await page.textContent('#tab-interview')).includes('۱ از ۵'), 'abandoned not counted');
+  await page.click('[data-walkin]');
+  await page.waitForSelector('#timer');
+  await page.evaluate(async () => { const m = await import('./app.js'); await m.beginFor(null); });
+  assert(await page.evaluate(() => document.getElementById('sheet-host').hidden), 'same walk-in resumes without prompt');
+  await page.click('[data-end]');
+  await page.click('#sheet [data-ask=finish]');
+  await page.waitForSelector('#tab-summary:not([hidden]) h1');
+  const doneId = await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).interviews[0].id);
+  await page.evaluate(async (id) => { (await import('./app.js')).openPast(id); }, doneId);
+  assert((await page.textContent('#tab-interview .banner')).includes('ویرایش مصاحبه‌ی'), 'edit banner');
+  assert((await page.locator('#timer').count()) === 0 && (await page.locator('[data-end]').count()) === 0, 'no timer or end in edit mode');
+  await page.click('.q[data-n="1"]');
+  await page.fill('#sheet textarea', 'ویرایش بعدی');
+  await page.goBack();
+  assert((await page.evaluate(() => JSON.parse(localStorage['interview-app-v1']).interviews[0].notes.q1)) === 'ویرایش بعدی', 'past interview autosaved');
+  await page.click('[data-done]');
+  await page.waitForFunction(() => document.querySelector('#tab-summary h1')?.textContent.trim() === 'خلاصه');
+  await page.reload();
+  await page.waitForSelector('[data-walkin]');
+
   step('14 no errors');
   assert(errors.length === 0, errors.join('\n'));
 } catch (e) {

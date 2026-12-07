@@ -83,6 +83,11 @@ details p{margin:0 0 10px;font-size:15px}
 .note1:empty{display:none}
 .hint{font-size:13px;font-weight:600;color:var(--red)}
 
+/* interview header actions and edit banner */
+.top>div:first-child{min-width:0}
+.acts{display:flex;gap:8px;flex:none}
+.banner{margin:0 0 8px;padding:10px 12px;border-radius:12px;background:var(--saft);color:var(--safd);font-weight:600;font-size:14px}
+
 /* save line */
 .saveline{margin:0;padding:2px 16px;font-size:13px;color:var(--ink2);background:var(--paper);min-height:0}
 .saveline:empty{display:none}

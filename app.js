@@ -1,5 +1,5 @@
 // App shell: state, storage, tabs, sheets, toast, clipboard, first-run card.
-import { parseState, toFa, newInterview, normalizeDigits, tomanText, clockText, faDate, isFilled, keyHints, factsLine } from './logic.js';
+import { parseState, toFa, emptyKeys, newInterview, normalizeDigits, tomanText, clockText, faDate, isFilled, keyHints, factsLine } from './logic.js';
 import { SEED, QUESTIONS, GROUPS, FIELDS, FACT_KEYS, FOLLOWUPS, BEFORE_START, MAIN_RULE, DONT_DO, PITCH, PAIN_HELP } from './data.js';
 
 export const KEY = 'interview-app-v1';
@@ -242,6 +242,78 @@ export function startInterview(contactId, channel) {
   return iv;
 }
 
+const nowIso = () => new Date().toISOString();
+
+export async function finishInterview(iv, { skipNav = false } = {}) {
+  const empty = emptyKeys(iv);
+  const body = empty.length ? `سؤال‌های کلیدی بی‌جواب: ${empty.map(toFa).join('، ')}` : 'همه‌ی سؤال‌های کلیدی جواب دارند';
+  if ((await ask('پایان مصاحبه؟', body, [{ id: 'finish', label: 'پایان', kind: 'pri' }])) !== 'finish') return false;
+  const now = nowIso();
+  iv.status = 'done';
+  iv.endedAt = now;
+  iv.updatedAt = now;
+  const contact = iv.contactId && state.contacts.find((c) => c.id === iv.contactId);
+  if (contact) { contact.status = 'done'; contact.updatedAt = now; }
+  save();
+  if (!skipNav) { view.editingId = null; go('summary'); }
+  return true;
+}
+
+export async function abandonInterview(iv) {
+  const pick = await ask('رها کردن مصاحبه؟', 'در شمارش مصاحبه‌ها نمی‌آید. نوشته‌هایش می‌ماند.', [{ id: 'abandon', label: 'رها کردن', kind: 'danger' }]);
+  if (pick !== 'abandon') return false;
+  iv.status = 'abandoned';
+  iv.updatedAt = nowIso();
+  save();
+  return true;
+}
+
+export async function deleteInterview(id) {
+  const iv = state.interviews.find((i) => i.id === id);
+  if (iv?.status !== 'abandoned') return false;
+  const pick = await ask('پاک کردن مصاحبه؟', 'برای همیشه پاک می‌شود.', [{ id: 'delete', label: 'پاک کردن', kind: 'danger' }]);
+  if (pick !== 'delete') return false;
+  state.interviews = state.interviews.filter((i) => i.id !== id);
+  if (view.editingId === id) view.editingId = null;
+  save();
+  return true;
+}
+
+export function openPast(id) {
+  view.editingId = id;
+  go('interview');
+}
+
+// The one entry point for starting or resuming an interview.
+export async function beginFor(contactId) {
+  const active = state.interviews.find((i) => i.status === 'active');
+  if (active && active.contactId !== contactId) {
+    const pick = await ask('یک مصاحبه هنوز باز است', 'اول آن را تمام کن یا رها کن.', [
+      { id: 'finish', label: 'پایان آن' },
+      { id: 'abandon', label: 'رها کردن آن', kind: 'danger' },
+    ]);
+    if (!pick) return;
+    if (!(pick === 'finish' ? await finishInterview(active, { skipNav: true }) : await abandonInterview(active))) return;
+  } else if (active) {
+    view.editingId = null;
+    go('interview');
+    return;
+  }
+  const contact = contactId && state.contacts.find((c) => c.id === contactId);
+  const latestDone = contact && state.interviews
+    .filter((i) => i.status === 'done' && i.contactId === contactId)
+    .reduce((a, b) => (!a || b.startedAt > a.startedAt ? b : a), null);
+  if (latestDone) {
+    const pick = await ask('این مخاطب مصاحبه‌ی انجام‌شده دارد', 'ادامه‌ی قبلی یا مصاحبه‌ی تازه؟', [
+      { id: 'continue', label: 'ادامه‌ی قبلی', kind: 'pri' },
+      { id: 'new', label: 'مصاحبه‌ی تازه' },
+    ]);
+    if (!pick) return;
+    if (pick === 'continue') { openPast(latestDone.id); return; }
+  }
+  startInterview(contactId, contact ? (contact.source === 'seed' ? 'divar' : '') : 'walkin');
+}
+
 // Live readback under a field: toman words or the Persian date; null = field has none.
 const readback = (key, v) => (FIELDS[key].toman ? tomanText(v) : FIELDS[key].type === 'date' ? (v ? faDate(v) : '') : null);
 const firstLine = (iv, n) => (iv.notes[`q${n}`] || '').split('\n').find((l) => l.trim()) || '';
@@ -306,15 +378,17 @@ function renderInterview(root) {
     syncTimer();
     root.onclick = (e) => {
       if (e.target.closest('[data-pick]')) go('contacts');
-      else if (e.target.closest('[data-walkin]')) startInterview(null, 'walkin');
+      else if (e.target.closest('[data-walkin]')) beginFor(null);
     };
     return;
   }
   const contact = iv.contactId && state.contacts.find((c) => c.id === iv.contactId);
   const strip = factsLine(iv);
   const groups = GROUPS.map((g) => `<h2 class="sec">${toFa(g.id)}. ${esc(g.title)}</h2>${QUESTIONS.filter((q) => q.group === g.id).map((q) => rowHtml(q, iv)).join('')}`).join('');
-  root.innerHTML = `<div class="top"><div><h1>${esc(contact ? contact.title : 'بدون مخاطب')}</h1><div class="meta" id="timer">${timerText(iv)}</div></div>
-    <button type="button" class="dark" data-end>پایان</button></div>
+  const past = view.editingId === iv.id;
+  root.innerHTML = `<div class="top"><div><h1>${esc(contact ? contact.title : 'بدون مخاطب')}</h1>${past ? '' : `<div class="meta" id="timer">${timerText(iv)}</div>`}</div>
+    <div class="acts">${past ? '<button type="button" class="dark" data-done>تمام</button>' : '<button type="button" class="danger" data-abandon>رها کردن</button><button type="button" class="dark" data-end>پایان</button>'}</div></div>
+    ${past ? `<p class="banner">ویرایش مصاحبه‌ی ${esc(faDate(iv.startedAt))}</p>` : ''}
     <button type="button" class="facts-strip" data-toggle-facts aria-expanded="${factsOpen}" aria-controls="facts-form"><span id="facts-strip"${strip ? '' : ' class="muted"'}>${esc(strip || 'اطلاعات را اینجا بنویس')}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
     <div id="facts-form" class="facts-form"${factsOpen ? '' : ' hidden'}>${FACT_KEYS.map((k) => fieldHtml(k, 'form')).join('')}</div>
     <details><summary>قبل از شروع</summary>
@@ -325,6 +399,9 @@ function renderInterview(root) {
   root.onclick = (e) => {
     const open = e.target.closest('[data-open]');
     if (open) showQuestion(+open.dataset.open);
+    else if (e.target.closest('[data-end]')) finishInterview(iv);
+    else if (e.target.closest('[data-abandon]')) abandonInterview(iv).then((ok) => ok && go('interview'));
+    else if (e.target.closest('[data-done]')) { view.editingId = null; go('summary'); }
     else if (e.target.closest('[data-toggle-facts]')) {
       factsOpen = !factsOpen;
       $('facts-form').hidden = !factsOpen;
@@ -511,6 +588,7 @@ function boot() {
       { error: true, ms: 6000 },
     );
   }
+  if (state.interviews.some((i) => i.status === 'active')) toast('مصاحبه‌ی نیمه‌کاره باز شد');
   if (!state.meta.onboarded) showOnboarding();
 }
 
