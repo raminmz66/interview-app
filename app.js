@@ -152,8 +152,14 @@ function fitSheet() {
   $('sheet').style.bottom = `${kb}px`;
   // keyboard up: keep the whole sheet inside the visible area, it scrolls inside
   $('sheet').style.maxHeight = kb > 0 ? `${Math.round(vv.height * 0.92)}px` : '';
+  // keyboard up: the nav scrolls with the content (CSS .kb) so it never covers a field
+  $('sheet').classList.toggle('kb', kb > 0);
 }
-window.visualViewport?.addEventListener('resize', fitSheet);
+window.visualViewport?.addEventListener('resize', () => {
+  fitSheet();
+  const a = document.activeElement;
+  if ($('sheet').classList.contains('kb') && $('sheet').contains(a)) a.scrollIntoView({ block: 'center' });
+});
 window.visualViewport?.addEventListener('scroll', fitSheet);
 
 $('sheet-host').addEventListener('click', (e) => {
@@ -259,7 +265,7 @@ export async function finishInterview(iv, { skipNav = false } = {}) {
   ]);
   if (pick === 'pain') {
     if (view.tab !== 'interview' || view.editingId) { view.editingId = null; go('interview'); }
-    showQuestion(14, { focus: false });
+    showQuestion(14, { scrollTo: '.seg' });
     return false;
   }
   if (pick !== 'finish') return false;
@@ -375,8 +381,10 @@ export function fieldHtml(key, ctx = 'f') {
 
 const ivTitle = (iv, contact) => contact?.title || iv.facts.name?.trim() || 'بدون مخاطب';
 
-const timerText = (iv) =>
-  `${clockText((iv.endedAt ? Date.parse(iv.endedAt) : Date.now()) - Date.parse(iv.startedAt))} از ۰۵:۰۰`;
+const timerText = (iv) => {
+  const ms = (iv.endedAt ? Date.parse(iv.endedAt) : Date.now()) - Date.parse(iv.startedAt);
+  return ms >= 5 * 60000 ? clockText(ms) : `${clockText(ms)} از ۰۵:۰۰`;
+};
 
 const progress = (iv) => `${toFa(shortFilled(iv))} از ${toFa(SHORT.length)}`;
 const isOver = (iv) => Date.now() - Date.parse(iv.startedAt) >= 5 * 60000;
@@ -393,7 +401,19 @@ function tickTimer() {
   el.textContent = timerText(iv);
   el.classList.toggle('over', isOver(iv));
   el.classList.toggle('late', isLate(iv));
+  syncEnd(iv);
 }
+
+// bottom «پایان»: shown at 5/5 or once the 5 minutes are over; dark only at 5/5
+function syncEnd(iv) {
+  const end = $('end-bottom');
+  if (!end) return;
+  const full = shortFilled(iv) === SHORT.length;
+  end.hidden = !(full || isOver(iv));
+  end.classList.toggle('dark', full);
+}
+const hintsFor = (iv) => (view.editingId === iv.id ? [] : keyHints(iv));
+
 
 const tags = (list) => `<ul class="tags">${list.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`;
 
@@ -403,7 +423,7 @@ function rowHtml(q, iv) {
     <span class="n" role="img" aria-label="${rowLabel(iv, q.n)}"><b>${toFa(q.n)}</b>${CHECK}</span>
     <div class="qb"><h3><button type="button" class="qbtn" data-open="${q.n}">${esc(q.text)}</button></h3>
     <div class="note1">${esc(note)}</div>
-    <div class="hint"${keyHints(iv).includes(q.n) ? '' : ' hidden'}>هنوز جواب ندارد</div></div>
+    <div class="hint"${hintsFor(iv).includes(q.n) ? '' : ' hidden'}>هنوز جواب ندارد</div></div>
   </div>`;
 }
 
@@ -437,8 +457,8 @@ function renderInterview(root) {
   const more = GROUPS.map((g) => ({ g, ns: QUESTIONS.filter((q) => q.group === g.id && !SHORT.includes(q.n)).map((q) => q.n) }))
     .filter(({ ns }) => ns.length)
     .map(({ g, ns }) => `<h2 class="sec">${toFa(g.id)}. ${esc(g.title)}</h2>${rows(ns)}`).join('');
-  const groups = `<h2 class="sec">۵ دقیقه‌ای <span class="cnt" id="short-progress">${progress(iv)}</span></h2>${rows(SHORT)}
-    ${past ? '' : `<button type="button" class="dark" id="end-bottom" data-end${shortFilled(iv) < SHORT.length ? ' hidden' : ''}>پایان</button>`}
+  const groups = `<h2 class="sec short">۵ دقیقه‌ای <span class="cnt" id="short-progress" aria-live="polite">${progress(iv)}</span></h2>${rows(SHORT)}
+    ${past ? '' : '<button type="button" id="end-bottom" data-end hidden>پایان</button>'}
     <details id="more-qs"${moreHasNote(iv) ? ' open' : ''}><summary>اگه وقت داشت، ${toFa(QUESTIONS.length - SHORT.length)} سؤال${CHEV}</summary>${more}</details>`;
   root.innerHTML = `<div class="top"><div><h1 id="iv-title" class="iv-title">${esc(ivTitle(iv, contact))}</h1>${past ? '' : `<div class="meta${isOver(iv) ? ' over' : ''}${isLate(iv) ? ' late' : ''}" id="timer">${timerText(iv)}</div>`}</div>
     <div class="acts">${past ? '<button type="button" class="dark" data-done>تمام</button>' : '<button type="button" class="danger" data-abandon>رها کردن</button><button type="button" class="dark" data-end>پایان</button>'}</div></div>
@@ -450,6 +470,7 @@ function renderInterview(root) {
       <ul class="rules">${DONT_DO.map((d) => `<li>${esc(d)}</li>`).join('')}</ul></details>
     ${groups}`;
   syncTimer(iv);
+  syncEnd(iv);
   root.onclick = (e) => {
     const open = e.target.closest('[data-open]');
     if (open) showQuestion(+open.dataset.open);
@@ -470,14 +491,16 @@ function syncTimer(iv) {
   timerId = iv?.status === 'active' && view.tab === 'interview' ? setInterval(tickTimer, 1000) : 0;
 }
 
-// focus:false lands on the first choice group (the rating) instead of the note
-function showQuestion(n, { focus = true } = {}) {
+// Never focuses a field (the keyboard would pop up at once). scrollTo: a selector to bring into view.
+function showQuestion(n, { scrollTo } = {}) {
   const iv = currentInterview();
   const q = QUESTIONS.find((x) => x.n === n);
   if (!iv || !q) return;
   sheetN = n;
+  // a visited question outside the short set must not hide when the sheet closes
+  if (!SHORT.includes(n)) $('more-qs')?.setAttribute('open', '');
   const group = GROUPS.find((g) => g.id === q.group);
-  openSheet(`<h2>سؤال ${toFa(n)}، ${esc(group.title)}</h2>
+  openSheet(`<h2>سؤال ${toFa(n)}، ${esc(group.title)}${SHORT.includes(n) ? '' : ' <span class="xtra">اضافه</span>'}</h2>
     <p class="qtext">${esc(q.text)}</p>
     ${tags(FOLLOWUPS)}
     ${n === 16 ? `<div class="pitch"><div class="sec">متن معرفی</div><p>${esc(PITCH)}</p></div>` : ''}
@@ -491,15 +514,7 @@ function showQuestion(n, { focus = true } = {}) {
     const b = e.target.closest('[data-step]');
     if (b) showQuestion(ORDER[ORDER.indexOf(sheetN) + +b.dataset.step]);
   };
-  if (!focus) {
-    sheet.querySelector('.seg')?.scrollIntoView({ block: 'center' });
-    return;
-  }
-  const note = sheet.querySelector('textarea[data-f^="notes."]');
-  note.focus({ preventScroll: true });
-  // keep the note clear of the sticky nav
-  const hidden = note.getBoundingClientRect().bottom + 12 - sheet.querySelector('.nav').getBoundingClientRect().top;
-  if (hidden > 0) sheet.scrollTop += hidden;
+  if (scrollTo) sheet.querySelector(scrollTo)?.scrollIntoView({ block: 'center' });
 }
 
 /* ---------- contacts tab ---------- */
@@ -882,7 +897,7 @@ function patchDependents(path, source, value) {
   if (!iv.contactId) $('iv-title').textContent = ivTitle(iv, null);
   strip.textContent = line || 'اطلاعات را اینجا بنویس';
   strip.classList.toggle('muted', !line);
-  const hints = keyHints(iv);
+  const hints = hintsFor(iv);
   document.querySelectorAll('#tab-interview .q').forEach((row) => {
     const n = +row.dataset.n;
     row.classList.toggle('done', isFilled(iv, n));
@@ -891,8 +906,7 @@ function patchDependents(path, source, value) {
     row.querySelector('.hint').hidden = !hints.includes(n);
   });
   $('short-progress').textContent = progress(iv);
-  const end = $('end-bottom');
-  if (end) end.hidden = shortFilled(iv) < SHORT.length;
+  syncEnd(iv);
   // a note in one of the 13 opens the section; never close it here (respects a manual close)
   if (path.startsWith('notes.') && !SHORT.includes(+key.slice(1)) && value.trim()) $('more-qs').open = true;
 }

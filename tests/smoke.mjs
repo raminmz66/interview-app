@@ -167,6 +167,8 @@ try {
   await page.click('text=مصاحبه بدون مخاطب');
   await page.waitForSelector('#timer');
   assert((await page.textContent('#timer')).includes(' از ۰۵:۰۰'), 'timer text ' + (await page.textContent('#timer')));
+  assert((await page.locator('#more-qs h2').count()) === 5 && !(await page.textContent('#more-qs')).includes('جمع‌بندی'), 'folded section has 5 group headings, no empty جمع‌بندی');
+  assert((await page.getAttribute('#short-progress', 'aria-live')) === 'polite', 'progress is a live region');
   assert((await page.locator('#tab-interview .q').count()) === 18, '18 rows');
   const first5 = await page.$$eval('#tab-interview .q', (r) => r.slice(0, 5).map((x) => +x.dataset.n));
   assert(JSON.stringify(first5) === '[14,9,16,17,18]', 'short set first ' + first5);
@@ -181,7 +183,29 @@ try {
   await page.click('.q[data-n="3"]');
   assert((await page.textContent('#sheet h2')).includes('سؤال ۳'), 'sheet title');
   assert((await page.locator('#sheet [data-f="facts.charge_per_client_toman"]').count()) === 1, 'charge field');
-  assert(await page.evaluate(() => document.activeElement?.dataset.f === 'notes.q3'), 'note focused on open');
+  assert(await page.evaluate(() => document.activeElement?.dataset.f !== 'notes.q3'), 'note not focused on open (no keyboard pop-up)');
+  assert((await page.$eval('#sheet h2', (e) => getComputedStyle(e).fontVariantNumeric)) === 'normal', 'sheet title digits are proportional (no gap before «،»)');
+  assert((await page.locator('#sheet h2 .xtra').textContent()).trim() === 'اضافه', 'extra marker in the title of a non-short question');
+  // keyboard up: fake a smaller visual viewport; the nav must stop being sticky and the focused note must stay visible
+  await page.evaluate(() => {
+    Object.defineProperty(window.visualViewport, 'height', { configurable: true, get: () => window.innerHeight - 300 });
+    window.visualViewport.dispatchEvent(new Event('resize'));
+  });
+  assert(await page.$eval('#sheet', (e) => e.classList.contains('kb')), 'sheet gets kb class while the keyboard is up');
+  assert((await page.$eval('#sheet .nav', (e) => getComputedStyle(e).position)) === 'static', 'nav is static under .kb');
+  await page.focus('#sheet textarea[data-f="notes.q3"]');
+  await page.evaluate(() => window.visualViewport.dispatchEvent(new Event('resize')));
+  assert(await page.evaluate(() => {
+    const r = document.activeElement.getBoundingClientRect();
+    const sh = document.getElementById('sheet').getBoundingClientRect();
+    return r.top >= sh.top && r.bottom <= sh.bottom;
+  }), 'focused note inside the visible sheet under .kb');
+  await page.evaluate(() => {
+    delete window.visualViewport.height;
+    window.visualViewport.dispatchEvent(new Event('resize'));
+  });
+  assert(!(await page.$eval('#sheet', (e) => e.classList.contains('kb'))), 'kb class gone when the keyboard closes');
+  assert((await page.$eval('#sheet .nav', (e) => getComputedStyle(e).position)) === 'sticky', 'nav sticky again without the keyboard');
   await page.fill('#sheet [data-f="facts.charge_per_client_toman"]', '۸۰۰۰۰۰');
   assert((await page.textContent('#sheet .rb')).trim() === '۸۰۰ هزار تومان', 'toman readback');
   await page.fill('#sheet textarea', 'تست یادداشت');
@@ -342,6 +366,7 @@ try {
   await page.evaluate(async (id) => { (await import('./app.js')).openPast(id); }, doneId);
   assert((await page.textContent('#tab-interview .banner')).includes('ویرایش مصاحبه‌ی'), 'edit banner');
   assert(await page.$eval('#more-qs', (d) => d.open), 'old answers open the section in edit mode');
+  assert((await page.locator('#tab-interview .hint:visible').count()) === 0, 'no key hints in edit mode');
   assert((await page.locator('#timer').count()) === 0 && (await page.locator('[data-end]').count()) === 0, 'no timer or end in edit mode');
   await page.click('.q[data-n="1"]');
   await page.fill('#sheet textarea', 'ویرایش بعدی');
@@ -644,6 +669,7 @@ try {
   await page.waitForSelector('#timer');
   assert(!(await page.getAttribute('#timer', 'class'))?.includes('late'), 'timer not late at start');
   assert(!(await page.getAttribute('#timer', 'class'))?.includes('over'), 'timer not over at start');
+  assert(await page.locator('#end-bottom').isHidden(), 'no bottom finish before 5:00 with an empty short set');
   await page.click('[data-toggle-facts]');
   await page.fill('#facts-form [data-f="facts.name"]', 'آقای رضایی');
   assert((await page.textContent('#tab-interview h1')).trim() === 'آقای رضایی', 'header shows the typed name');
@@ -654,6 +680,8 @@ try {
   await page.evaluate(async () => { const m = await import('./app.js'); m.state.interviews[0].startedAt = new Date(Date.now() - (5 * 60000 - 500)).toISOString(); });
   await page.waitForTimeout(1500);
   assert(((await page.getAttribute('#timer', 'class')) || '').includes('over'), 'tick adds over at 5:00');
+  assert(!(await page.textContent('#timer')).includes('از') && /^[۰-۹]{2}:[۰-۹]{2}$/.test((await page.textContent('#timer')).trim()), 'timer text drops the target after 5:00: ' + (await page.textContent('#timer')));
+  assert(await page.locator('#end-bottom').isVisible() && !(await page.getAttribute('#end-bottom', 'class') || '').includes('dark'), 'live tick shows the bottom finish at 5:00, outline style');
   await backdate(6);
   const cls = async () => (await page.getAttribute('#timer', 'class')) || '';
   assert((await cls()).includes('over') && !(await cls()).includes('late'), 'timer over after 5:00, not late');
@@ -668,7 +696,7 @@ try {
   await page.fill('#sheet textarea', 'ب');
   await page.click('#sheet [data-step="1"]');
   await page.fill('#sheet textarea', 'ج');
-  assert((await page.textContent('#short-progress')).trim() === '۴ از ۵' && (await page.locator('#end-bottom').isHidden()), 'four of five, no bottom finish');
+  assert((await page.textContent('#short-progress')).trim() === '۴ از ۵' && (await page.locator('#end-bottom').isVisible()) && !(await page.getAttribute('#end-bottom', 'class') || '').includes('dark'), 'four of five but over time: bottom finish, outline');
   await page.click('#sheet [data-step="1"]');
   await page.fill('#sheet textarea', 'د');
   assert((await page.textContent('#short-progress')).trim() === '۵ از ۵', 'five of five');
@@ -676,7 +704,7 @@ try {
   assert((await page.textContent('#sheet h2')).includes('سؤال ۱،'), 'next after 18 is 1');
   await page.fill('#sheet textarea', 'اضافه');
   await page.goBack();
-  assert(await page.locator('#end-bottom').isVisible(), 'bottom finish visible at five');
+  assert(await page.locator('#end-bottom').isVisible() && (await page.getAttribute('#end-bottom', 'class')).includes('dark'), 'bottom finish visible and dark at five');
   assert(await page.$eval('#more-qs', (d) => d.open), 'a note in the 13 opens the section');
   await page.reload();
   await page.waitForSelector('#timer');
@@ -686,6 +714,14 @@ try {
   await page.fill('#sheet textarea', 'بیشتر');
   await page.goBack();
   assert(!(await page.$eval('#more-qs', (d) => d.open)), 'short-question typing keeps it closed');
+  await page.click('.q[data-n="18"]');
+  assert((await page.locator('#sheet h2 .xtra').count()) === 0, 'no extra marker on a short question');
+  assert(!(await page.$eval('#more-qs', (d) => d.open)), 'visiting a short question keeps the section closed');
+  await page.click('#sheet [data-step="1"]');
+  assert((await page.locator('#sheet h2 .xtra').count()) === 1, 'extra marker on Q1');
+  await page.click('#sheet [data-close]');
+  await page.waitForFunction(() => document.getElementById('sheet-host').hidden);
+  assert(await page.$eval('#more-qs', (d) => d.open), 'visiting a hidden question opens the section');
   await page.click('#end-bottom');
   assert(!(await page.textContent('#sheet')).includes('شدت درد ثبت نشده') && (await page.locator('#sheet [data-ask=pain]').count()) === 0, 'no pain flag when rated');
   await page.click('#sheet [data-ask=finish]');
