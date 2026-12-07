@@ -353,7 +353,7 @@ export const FIELDS = {
     "type": "number"
   },
   "charge_per_client_toman": {
-    "label": "ماهی/مشتری (تومان)",
+    "label": "ماهی از هر مشتری (تومان)",
     "type": "number",
     "toman": true
   },
@@ -402,7 +402,7 @@ export const FIELDS = {
     "toman": true
   },
   "price_too_high_toman": {
-    "label": "قیمت گرون",
+    "label": "قیمت گران",
     "type": "number",
     "toman": true
   },

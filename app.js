@@ -215,7 +215,7 @@ export async function copyText(text) {
     if (ok) return true;
   } catch { /* fall through */ }
   openSheet(
-    `<h2>کپی نشد</h2><p>متن را نگه دار و کپی کن.</p><textarea readonly dir="auto">${esc(text)}</textarea><div class="actions"><button type="button" data-close>بستن</button></div>`,
+    `<h2>کپی نشد</h2><p>متن را خودت انتخاب و کپی کن.</p><textarea readonly dir="auto">${esc(text)}</textarea><div class="actions"><button type="button" data-close>بستن</button></div>`,
   );
   const ta = $('sheet').querySelector('textarea');
   ta.focus();
@@ -252,7 +252,7 @@ export async function finishInterview(iv, { skipNav = false } = {}) {
   const empty = emptyKeys(iv);
   let body = empty.length ? `سؤال‌های کلیدی بی‌جواب: ${empty.map(toFa).join('، ')}` : 'همه‌ی سؤال‌های کلیدی جواب دارند';
   const noPain = !iv.facts.pain_rating;
-  if (noPain) body += '\nشدت درد ثبت نشده؛ بدون آن این مصاحبه در شمارش حساب نمی‌شود.';
+  if (noPain) body += '\nشدت درد ثبت نشده؛ بدون آن، درد این مصاحبه حساب نمی‌شود.';
   const pick = await ask('پایان مصاحبه؟', body, [
     ...(noPain ? [{ id: 'pain', label: 'ثبت شدت درد', kind: 'pri' }] : []),
     { id: 'finish', label: 'پایان', kind: noPain ? '' : 'pri' },
@@ -324,8 +324,8 @@ export async function beginFor(contactId = null) {
   const active = state.interviews.find((i) => i.status === 'active');
   if (active && active.contactId !== contactId) {
     const pick = await ask('یک مصاحبه هنوز باز است', 'اول آن را تمام کن یا رها کن.', [
-      { id: 'finish', label: 'پایان آن' },
-      { id: 'abandon', label: 'رها کردن آن', kind: 'danger' },
+      { id: 'finish', label: 'تمامش کن' },
+      { id: 'abandon', label: 'رهایش کن', kind: 'danger' },
     ]);
     if (!pick) return;
     if (!(pick === 'finish' ? await finishInterview(active, { skipNav: true }) : await abandonInterview(active))) return;
@@ -338,7 +338,7 @@ export async function beginFor(contactId = null) {
   if (contactId && !contact) { toast('این مخاطب پیدا نشد', { error: true }); return; }
   const latestDone = contact && latestDoneFor(contactId);
   if (latestDone) {
-    const pick = await ask('این مخاطب مصاحبه‌ی انجام‌شده دارد', 'ادامه‌ی قبلی یا مصاحبه‌ی تازه؟', [
+    const pick = await ask('با این مخاطب قبلاً مصاحبه کرده‌ای', 'ادامه‌ی قبلی یا مصاحبه‌ی تازه؟', [
       { id: 'continue', label: 'ادامه‌ی قبلی', kind: 'pri' },
       { id: 'new', label: 'مصاحبه‌ی تازه' },
     ]);
@@ -495,7 +495,7 @@ function showQuestion(n, { focus = true } = {}) {
 
 /* ---------- contacts tab ---------- */
 
-const FILTERS = [['todo', 'کارها'], ['booked', 'قرار'], ['done', 'انجام‌شده'], ['more', 'همه']];
+const FILTERS = [['todo', 'کارها'], ['booked', 'قرارها'], ['done', 'انجام‌شده'], ['more', 'همه']];
 const FILTER_STATUS = { todo: ['new', 'messaged'], booked: ['booked'], done: ['done'] };
 const EMPTY_LINE = { todo: 'کاری نمانده.', booked: 'هنوز قراری نیست.', done: 'هنوز مصاحبه‌ای انجام نشده.', more: 'مخاطبی نیست.' };
 const ST_CLASS = { messaged: ' m', booked: ' b', done: ' d', declined: ' x' };
@@ -591,7 +591,7 @@ renderers.contacts = renderContacts;
 
 /* ---------- summary tab ---------- */
 
-const STOP = 'بایست یا مسیر را عوض کن';
+const STOP = 'دست نگه دار یا مسیر را عوض کن';
 const PERSIST_TEXT = { true: 'فعال', false: 'فعال نشد' };
 const IV_PILL = { active: ['m', 'در حال انجام'], done: ['d', 'انجام شد'], abandoned: ['', 'رها شده'] };
 
@@ -611,14 +611,14 @@ function renderSummary(root) {
   const t = tally(state.interviews);
   const done = state.interviews.filter((i) => i.status === 'done').sort((a, b) => (a.startedAt < b.startedAt ? -1 : 1));
   const verdict5 = t.pass5
-    ? `<p class="verdict ok">ادامه بده: ${toFa(t.hits)} نفر از ${toFa(t.done)} نفر درد واقعی گفتند</p>`
+    ? `<p class="verdict ok">ادامه بده: ${toFa(t.hits)} نفر از ${toFa(t.done)} نفر درد واقعی داشتند</p>`
     : `<p class="verdict no">${STOP}</p>`;
   const card5 = `<div class="row">${t.done < 5
     ? `<div class="big">${toFa(t.done)} از ۵ مصاحبه</div>`
     : `<div class="tally" role="img" aria-label="${toFa(t.hits)} از ${toFa(t.done)}">${done.map((iv) => (isHit(iv) ? `<i class="y">${CHECK}</i>` : '<i></i>')).join('')}</div>${verdict5}`}
     <p class="help">${esc(RULE_AFTER_5)}</p></div>`;
   const card10 = t.pass10 === null ? '' : `<div class="row" id="tally10">${t.pass10
-    ? `<p class="verdict ok">دمو بساز: ${toFa(t.strong)} نفر درد قوی و ${toFa(t.pilotYes)} نفر پایلوت بله گفتند</p>`
+    ? `<p class="verdict ok">دمو بساز: ${toFa(t.strong)} نفر درد قوی و ${toFa(t.pilotYes)} نفر به پایلوت بله گفتند</p>`
     : `<p class="verdict no">${STOP}</p><p class="help">درد قوی: ${toFa(t.strong)} نفر، پایلوت بله: ${toFa(t.pilotYes)} نفر</p>`}
     <p class="help">${esc(RULE_AFTER_10)}</p></div>`;
   const warn = t.missingRating ? `<p class="banner" id="warn-rating">${toFa(t.missingRating)} مصاحبه شدت درد ندارد. بدون آن، درد واقعی حساب نمی‌شود.</p>` : '';
@@ -764,7 +764,7 @@ function openCopySheet(c) {
     <p class="pv">${esc(o.copies.at(-1).text)}</p>
     <div class="cp">${o.copies.map((k, j) => `<button type="button" data-copy="${i}.${j}"${o.copies.length === 1 ? ` aria-label="${esc(k.label)}، ${esc(o.title)}"` : ''}>${esc(k.label)}</button>`).join('')}</div></div>`).join('');
   openSheet(`<h2>انتخاب پیام</h2>${blocks}
-    <div class="actions">${c.status === 'new' ? '<button type="button" class="pri" data-mark>علامت بزن: پیام دادم</button>' : ''}<button type="button" data-close>بستن</button></div>`, { onClose: refreshContacts });
+    <div class="actions">${c.status === 'new' ? '<button type="button" class="pri" data-mark>پیام دادم</button>' : ''}<button type="button" data-close>بستن</button></div>`, { onClose: refreshContacts });
   $('sheet').onclick = async (e) => {
     const b = e.target.closest('[data-copy]');
     if (b) {
@@ -778,7 +778,7 @@ function openCopySheet(c) {
 }
 
 function openBookSheet(c) {
-  openSheet(`<h2>زمان قرار، اختیاری</h2>
+  openSheet(`<h2>زمان قرار (اختیاری)</h2>
     <label class="field">روز و ساعت<input type="datetime-local" dir="ltr" id="book-at" value="${esc(toLocalInput(c.bookedAt))}"></label>
     <div class="rb">${esc(bookedRb(toLocalInput(c.bookedAt)))}</div>
     <div class="actions"><button type="button" class="pri" data-save>ذخیره</button><button type="button" data-close>لغو</button></div>`, { onClose: refreshContacts });

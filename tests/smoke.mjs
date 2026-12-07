@@ -385,7 +385,7 @@ try {
   await page.click('nav [data-tab=contacts]');
   assert((await page.textContent('#tab-contacts h1')).trim() === 'مخاطبان', 'contacts h1');
   const chips = (await page.locator('#tab-contacts .chip').allTextContents()).map((t) => t.trim());
-  assert(chips.join('|') === 'کارها|قرار|انجام‌شده|همه', 'chips: ' + chips);
+  assert(chips.join('|') === 'کارها|قرارها|انجام‌شده|همه', 'chips: ' + chips);
   // the last seed contact was finished in step 13b, so it is not a todo
   const todo = (await store()).contacts.filter((c) => ['new', 'messaged'].includes(c.status)).length;
   assert((await rows.count()) === seed.length - 1 && todo === seed.length - 1, 'todo rows ' + (await rows.count()));
@@ -478,7 +478,7 @@ try {
   const iso = await page.evaluate(() => new Date('2026-12-10T10:30').toISOString());
   assert(m.title === 'تست دستی' && m.source === 'manual' && m.priority === 'B' && m.bookedAt === iso && m.id.startsWith('m-'), 'manual contact stored');
   assert((await store()).contacts.length === seed.length + 1, 'one manual contact');
-  // the filter was «قرار»: closing the sheet must switch to «کارها» so the new row shows
+  // the filter was «قرارها»: closing the sheet must switch to «کارها» so the new row shows
   assert((await page.getAttribute('[data-filter=todo]', 'aria-pressed')) === 'true', 'filter switched to todo');
   assert((await first.locator('h2').textContent()).trim() === 'تست دستی', 'manual row on top');
   await rows.nth(1).locator('[data-edit]').click();
@@ -562,14 +562,14 @@ try {
   assert((await sum.locator('.tally i').count()) === 5 && (await sum.locator('.tally i.y').count()) === 3, '5 boxes, 3 filled');
   assert((await sum.locator('.tally').getAttribute('aria-label')) === '۳ از ۵' && (await sum.locator('.tally').getAttribute('role')) === 'img', 'tally announces count');
   await sum.locator('.tally').screenshot({ path: '/home/ramin/.claude/jobs/c8013be2/tmp/tally5.png' });
-  assert((await sum.locator('.verdict').first().textContent()).trim() === 'ادامه بده: ۳ نفر از ۵ نفر درد واقعی گفتند', 'verdict continue');
+  assert((await sum.locator('.verdict').first().textContent()).trim() === 'ادامه بده: ۳ نفر از ۵ نفر درد واقعی داشتند', 'verdict continue');
   assert((await sum.locator('#warn-rating').count()) === 0, 'no warning when all rated');
   assert(!(await sum.locator('#backup-stamp').getAttribute('class')).includes('stamp') && (await sum.locator('#backup-stamp').textContent()).trim() === 'آخرین پشتیبان: امروز', 'fresh backup not red');
   assert((await sum.locator('#tally10').count()) === 0, 'no second card under 10');
   // 3 and 5 (backup older than last interview)
   await seedState([['done', 'strong'], ['done', 'weak'], ['done', 'weak'], ['done', 'medium'], ['done', 'weak']], { lastBackupAt: new Date(Date.now() - 20 * 86400000).toISOString() });
   await openSummary();
-  assert((await sum.locator('.verdict').first().textContent()).trim() === 'بایست یا مسیر را عوض کن', 'verdict stop');
+  assert((await sum.locator('.verdict').first().textContent()).trim() === 'دست نگه دار یا مسیر را عوض کن', 'verdict stop');
   assert((await sum.locator('#backup-stamp').getAttribute('class')).includes('stamp'), 'old backup is red');
   // 10+: second card
   const ten = (strong, yes) => Array.from({ length: 10 }, (_, i) => ['done', i < strong ? 'strong' : 'weak', i < yes ? 'yes' : 'no']);
@@ -578,7 +578,7 @@ try {
   assert((await sum.locator('#tally10 .verdict').textContent()).includes('دمو'), 'pass10 verdict');
   await seedState(ten(5, 2), { lastBackupAt: new Date().toISOString() });
   await openSummary();
-  assert((await sum.locator('#tally10 .verdict').textContent()).trim() === 'بایست یا مسیر را عوض کن', 'fail10 verdict');
+  assert((await sum.locator('#tally10 .verdict').textContent()).trim() === 'دست نگه دار یا مسیر را عوض کن', 'fail10 verdict');
   // 7 footer
   await seedState([], { persisted: true });
   await openSummary();
@@ -621,7 +621,7 @@ try {
   await page.reload();
   await page.waitForSelector('#tab-interview .big');
   assert((await page.textContent('#tab-interview .big')).trim() === '۵ مصاحبه' && (await page.locator('#tab-interview .bar').count()) === 0, 'failed check: plain count, no bar');
-  assert((await page.textContent('#tab-interview .verdict.no')).trim() === 'بایست یا مسیر را عوض کن', 'failed check: stop verdict');
+  assert((await page.textContent('#tab-interview .verdict.no')).trim() === 'دست نگه دار یا مسیر را عوض کن', 'failed check: stop verdict');
   assert((await page.textContent('#tab-interview .row')).includes(await page.evaluate(async () => (await import('./data.js')).RULE_AFTER_5)), 'failed check: rule 5 text');
   // walk-in title falls back to the typed name; timer turns red after 20 minutes
   await seedState([], {});
